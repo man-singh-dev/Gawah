@@ -1,7 +1,8 @@
 -- Gawah: the constraints, policies and functions that carry the guarantees.
 -- Starting point for the first SQL migration. Add the remaining columns and tables from DESIGN.md section 6.
--- The setup container creates role "app" with a random password BEFORE this file runs:
+-- The migrate container creates role "app" BEFORE this file runs, with the random password from the setup volume:
 --   create role app login password '<random>' nosuperuser nobypassrls;
+-- The setup container cannot do this. It runs before the database starts, because it also creates the database's own password.
 -- Run this file as a role that can bypass row-level security (the Docker "postgres" user can).
 -- The SECURITY DEFINER functions below need that to see every owner's rows.
 -- Still to add: offset and local date on events; record_no on devices, switch_reports and answers; login and token functions.
@@ -46,7 +47,9 @@ do $$ declare t text; begin foreach t in array array['owner_state','devices','ev
  execute format($p$create policy owner_only on %I using (user_id = nullif(current_setting('app.user_id',true),'')::uuid) with check (user_id = nullif(current_setting('app.user_id',true),'')::uuid)$p$,t);
 end loop; end $$;
 grant select,insert,update on owner_state to app; -- no delete: it holds the last erase time
-grant select,insert,update,delete on devices,events,memories,memory_sources,answers,answer_citations,entity_links to app;
+grant select,insert,update,delete on devices,memories,answers to app;
+-- No update here: evidence is added or erased, never rewritten or moved. The triggers above do not check updates.
+grant select,insert,delete on events,memory_sources,answer_citations,entity_links to app;
 grant select,insert on entities to app; grant update(key_hmac) on entities to app; -- no grant on users: login goes through a function
 revoke all on function gc_entities(uuid[]) from public; grant execute on function gc_entities(uuid[]) to app;
 grant usage on sequence record_no to app;

@@ -1,0 +1,110 @@
+name: gawah
+
+x-app: &app
+  image: gawah-app
+  build:
+    context: .
+    target: runtime
+
+# Both databases share this block, so the tests run with the real log settings.
+x-postgres: &postgres
+  image: postgres:18.7-trixie
+  environment:
+    POSTGRES_PASSWORD_FILE: /run/gawah/postgres_password
+    POSTGRES_DB: gawah
+  # A failed insert must not copy a transcript into the server log (DESIGN.md section 9).
+  command:
+    - postgres
+    - -c
+    - log_error_verbosity=terse
+    - -c
+    - log_min_error_statement=panic
+    - -c
+    - log_parameter_max_length_on_error=0
+  healthcheck:
+    # 127.0.0.1, because the image's temporary first-start server listens only on a socket.
+    test: ["CMD", "pg_isready", "-h", "127.0.0.1", "-U", "postgres", "-d", "gawah"]
+    interval: 1s
+    timeout: 3s
+    retries: 60
+  depends_on:
+    setup:
+      condition: service_completed_successfully
+
+services:
+  # Runs before the database, because PostgreSQL needs its password to start.
+  setup:
+    <<: *app
+    user: root
+    command: ["setup"]
+    network_mode: none
+    volumes:
+      - secrets:/run/gawah
+
+  db:
+    <<: *postgres
+    volumes:
+      - secrets:/run/gawah:ro
+      # PostgreSQL 18 images keep data in a subfolder of this path, not in /data.
+      - pgdata:/var/lib/postgresql
+
+  # The only container that connects to the real database as "postgres".
+  migrate:
+    <<: *app
+    user: root
+    command: ["migrate"]
+    environment:
+      GAWAH_DB_HOST: db
+    volumes:
+      - secrets:/run/gawah:ro
+    depends_on:
+      db:
+        condition: service_healthy
+
+  app:
+    <<: *app
+    environment:
+      GAWAH_DB_HOST: db
+    ports:
+      - "127.0.0.1:8080:8080"
+    volumes:
+      - secrets:/run/gawah:ro
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request as r; r.urlopen('http://127.0.0.1:8080/health', timeout=5)"]
+      interval: 10s
+      timeout: 6s
+      start_period: 20s
+
+  # A separate database in memory. Tests never touch the real one.
+  db-test:
+    <<: *postgres
+    profiles: [test]
+    volumes:
+      - secrets:/run/gawah:ro
+    tmpfs:
+      - /var/lib/postgresql
+
+  test:
+    image: gawah-test
+    build:
+      context: .
+      target: test
+    profiles: [test]
+    environment:
+      GAWAH_DB_HOST: db-test
+    volumes:
+      - secrets:/run/gawah:ro
+      # Mounted, so "run test" always tests the files on disk, not an old image.
+      - ./gawah:/app/gawah:ro
+      - ./migrations:/app/migrations:ro
+      - ./tests:/app/tests:ro
+    depends_on:
+      db-test:
+        condition: service_healthy
+
+volumes:
+  secrets:
+  pgdata:

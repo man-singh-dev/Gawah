@@ -70,6 +70,15 @@ If time runs short, cut load tests, secret rotation, the memory list page and sh
 - Write the race test first and watch it fail before adding the lock.
 - Tick a DESIGN.md box only after that test passes. Write load numbers only from a real run.
 
+## Code style
+
+The repository should read as the work of a person who used AI as a helper.
+
+- Write comments the way you would explain the code to a teammate: short, plain, and about why. Skip comments that only repeat the code.
+- Give types, classes, functions and variables plain names that say what they hold, such as `Owner` or `asha_rows`. Avoid names like `DataManagerImpl`, `obj` or `tmp2`. Keep the names already fixed in DESIGN.md and `core-guarantees.sql`.
+- No extra spaces or blank lines. Use them only where Python or readability needs them.
+- Never hide or deny the use of AI. README.md says which tools were used.
+
 ## Working with the author
 
 The author must be able to defend every line in an interview.

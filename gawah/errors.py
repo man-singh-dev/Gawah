@@ -1,0 +1,93 @@
+"""One error shape for every failure: code, message, retryable, requestId."""
+
+import logging
+import uuid
+
+from fastapi import FastAPI, Request
+from fastapi.responses import JSONResponse
+from starlette.exceptions import HTTPException
+from starlette.types import ASGIApp, Message, Receive, Scope, Send
+
+log = logging.getLogger("gawah")
+
+
+class ApiError(Exception):
+    def __init__(
+        self,
+        status: int,
+        code: str,
+        message: str,
+        *,
+        retryable: bool = False,
+        retry_after: int | None = None,
+    ) -> None:
+        super().__init__(code)
+        self.status = status
+        self.code = code
+        self.message = message
+        self.retryable = retryable
+        self.retry_after = retry_after
+
+
+def error_response(error: ApiError, request_id: str) -> JSONResponse:
+    headers = {} if error.retry_after is None else {"Retry-After": str(error.retry_after)}
+    return JSONResponse(
+        status_code=error.status,
+        headers=headers,
+        content={
+            "code": error.code,
+            "message": error.message,
+            "retryable": error.retryable,
+            "requestId": request_id,
+        },
+    )
+
+
+class ErrorBoundary:
+    """Gives each request an ID and catches anything unexpected.
+
+    Without this, the web server would log the full traceback, and a database error
+    in a traceback can contain the owner's words. Only the error's type is logged.
+    """
+
+    def __init__(self, app: ASGIApp) -> None:
+        self.app = app
+
+    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+        if scope["type"] != "http":
+            await self.app(scope, receive, send)
+            return
+        request_id = str(uuid.uuid4())
+        scope.setdefault("state", {})["request_id"] = request_id
+        started = False
+
+        async def tracked_send(message: Message) -> None:
+            nonlocal started
+            started = started or message["type"] == "http.response.start"
+            await send(message)
+
+        try:
+            await self.app(scope, receive, tracked_send)
+        except Exception as error:
+            log.error("unexpected %s, request %s", type(error).__name__, request_id)
+            if not started:
+                failure = ApiError(500, "INTERNAL_ERROR", "Something went wrong.", retryable=True)
+                await error_response(failure, request_id)(scope, receive, send)
+
+
+async def _api_error(request: Request, error: Exception) -> JSONResponse:
+    assert isinstance(error, ApiError)
+    return error_response(error, request.state.request_id)
+
+
+async def _http_error(request: Request, error: Exception) -> JSONResponse:
+    assert isinstance(error, HTTPException)
+    known = {404: ("NOT_FOUND", "Not found."), 405: ("METHOD_NOT_ALLOWED", "Method not allowed.")}
+    code, message = known.get(error.status_code, ("REQUEST_FAILED", "The request failed."))
+    return error_response(ApiError(error.status_code, code, message), request.state.request_id)
+
+
+def install(app: FastAPI) -> None:
+    app.add_exception_handler(ApiError, _api_error)
+    app.add_exception_handler(HTTPException, _http_error)
+    app.add_middleware(ErrorBoundary)
