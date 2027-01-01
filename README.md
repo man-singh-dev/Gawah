@@ -31,7 +31,7 @@
 | 1 | One user could read another user's events | | |
 | 2 | Erased words could come back | | |
 | 3 | Valid text could crash the database | | |
-| 4 | An error message repeated private text | | |
+| 4 | An error message repeated private text | The `422` reply contained the password | The reply names only the missing field |
 | 5 | The newest audit entry could be deleted unnoticed | | |
 | 6 | One erase request ran eight times | | |
 
@@ -82,15 +82,15 @@
 
 ### 4. An error message repeated private text
 
-- **What I tested:** <!-- the exact request or command -->
+- **What I tested:** `POST /v1/signup` with the body `{"password": "CANARY-password"}` and no email
 - **How I found it:** <!-- design review, a failing test, or an accident? -->
 - **Why it broke:** <!-- your words -->
 - **How I fixed it:** <!-- your words, and the file you changed -->
 
 | | Result from my run | Commit |
 |---|---|---|
-| Before the fix | | |
-| After the fix | | |
+| Before the fix | `1 failed`: the reply contained `"input":{"password":"CANARY-password"}` | `e88380b` |
+| After the fix | `1 passed`: the reply has the code `INVALID_REQUEST` and the field name `email`, not the password | `2e11dfb` (also adds login) |
 
 - **Test:** `test_log_canary`
 - **What is still not covered:** <!-- be honest -->
