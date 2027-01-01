@@ -1,0 +1,2 @@
+# Files run inside Linux containers, so line endings are always LF.
+* text=auto eol=lf

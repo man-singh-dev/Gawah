@@ -1,0 +1,24 @@
+# Secrets. The real ones live in a Docker volume, never in this folder.
+.env
+.env.*
+secrets/
+*.key
+*.pem
+*_password
+
+# Virtual environments
+.venv/
+venv/
+env/
+
+# Python output
+__pycache__/
+*.py[cod]
+.mypy_cache/
+.pytest_cache/
+
+# Local tools and saved test output
+.claude/
+.idea/
+.vscode/
+evidence/
