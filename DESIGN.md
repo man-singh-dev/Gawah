@@ -415,7 +415,7 @@ A small set on purpose: one test for each loophole or decision in README.md, plu
 
 - [x] `test_witness_required`: a memory with no source cannot be committed
 - [ ] `test_late_event`: every arrival order gives identical memories
-- [ ] `test_last_tuesday`: every row of the time table, plus midnight and offset edges
+- [x] `test_last_tuesday`: every row of the time table, plus midnight and offset edges
 
 **`test_erase_export.py`**
 
