@@ -6,13 +6,13 @@ x-app: &app
     context: .
     target: runtime
 
-# Both databases share this block, so the tests run with the real log settings.
+# Shared by both databases, so tests run with the same log settings as the app.
 x-postgres: &postgres
   image: postgres:18.7-trixie
   environment:
     POSTGRES_PASSWORD_FILE: /run/gawah/postgres_password
     POSTGRES_DB: gawah
-  # A failed insert must not copy a transcript into the server log (DESIGN.md section 9).
+  # Without these, a failed insert writes the transcript into the server log.
   command:
     - postgres
     - -c
@@ -22,7 +22,7 @@ x-postgres: &postgres
     - -c
     - log_parameter_max_length_on_error=0
   healthcheck:
-    # 127.0.0.1, because the image's temporary first-start server listens only on a socket.
+    # On first start the image runs a temporary server on a socket. 127.0.0.1 waits for the real one.
     test: ["CMD", "pg_isready", "-h", "127.0.0.1", "-U", "postgres", "-d", "gawah"]
     interval: 1s
     timeout: 3s
@@ -32,7 +32,7 @@ x-postgres: &postgres
       condition: service_completed_successfully
 
 services:
-  # Runs before the database, because PostgreSQL needs its password to start.
+  # Runs first, because PostgreSQL needs its password before it can start.
   setup:
     <<: *app
     user: root
@@ -45,7 +45,7 @@ services:
     <<: *postgres
     volumes:
       - secrets:/run/gawah:ro
-      # PostgreSQL 18 images keep data in a subfolder of this path, not in /data.
+      # From version 18 the image keeps its data here, not in /data.
       - pgdata:/var/lib/postgresql
 
   # The only container that connects to the real database as "postgres".
@@ -78,7 +78,7 @@ services:
       timeout: 6s
       start_period: 20s
 
-  # A separate database in memory. Tests never touch the real one.
+  # Lives in memory, so tests never touch the real data.
   db-test:
     <<: *postgres
     profiles: [test]
@@ -97,7 +97,7 @@ services:
       GAWAH_DB_HOST: db-test
     volumes:
       - secrets:/run/gawah:ro
-      # Mounted, so "run test" always tests the files on disk, not an old image.
+      # Mounted so tests use the code on disk, not what was in the last build.
       - ./gawah:/app/gawah:ro
       - ./migrations:/app/migrations:ro
       - ./tests:/app/tests:ro

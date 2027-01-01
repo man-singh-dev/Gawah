@@ -1,4 +1,4 @@
-"""One error shape for every failure: code, message, retryable, requestId."""
+"""Every error leaves here in the same shape: code, message, retryable, requestId."""
 
 import logging
 import uuid
@@ -44,10 +44,10 @@ def error_response(error: ApiError, request_id: str) -> JSONResponse:
 
 
 class ErrorBoundary:
-    """Gives each request an ID and catches anything unexpected.
+    """Gives each request an ID and catches whatever nobody else caught.
 
-    Without this, the web server would log the full traceback, and a database error
-    in a traceback can contain the owner's words. Only the error's type is logged.
+    Uvicorn would log the full traceback, and a database error in there can contain
+    the owner's words. So we log only the type of error.
     """
 
     def __init__(self, app: ASGIApp) -> None:
@@ -59,18 +59,18 @@ class ErrorBoundary:
             return
         request_id = str(uuid.uuid4())
         scope.setdefault("state", {})["request_id"] = request_id
-        started = False
+        reply_started = False
 
-        async def tracked_send(message: Message) -> None:
-            nonlocal started
-            started = started or message["type"] == "http.response.start"
+        async def send_and_remember(message: Message) -> None:
+            nonlocal reply_started
+            reply_started = reply_started or message["type"] == "http.response.start"
             await send(message)
 
         try:
-            await self.app(scope, receive, tracked_send)
+            await self.app(scope, receive, send_and_remember)
         except Exception as error:
             log.error("unexpected %s, request %s", type(error).__name__, request_id)
-            if not started:
+            if not reply_started:
                 failure = ApiError(500, "INTERNAL_ERROR", "Something went wrong.", retryable=True)
                 await error_response(failure, request_id)(scope, receive, send)
 
@@ -82,8 +82,8 @@ async def _api_error(request: Request, error: Exception) -> JSONResponse:
 
 async def _http_error(request: Request, error: Exception) -> JSONResponse:
     assert isinstance(error, HTTPException)
-    known = {404: ("NOT_FOUND", "Not found."), 405: ("METHOD_NOT_ALLOWED", "Method not allowed.")}
-    code, message = known.get(error.status_code, ("REQUEST_FAILED", "The request failed."))
+    names = {404: ("NOT_FOUND", "Not found."), 405: ("METHOD_NOT_ALLOWED", "Method not allowed.")}
+    code, message = names.get(error.status_code, ("REQUEST_FAILED", "The request failed."))
     return error_response(ApiError(error.status_code, code, message), request.state.request_id)
 
 

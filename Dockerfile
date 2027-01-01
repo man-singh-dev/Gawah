@@ -8,7 +8,7 @@ COPY pyproject.toml uv.lock ./
 RUN uv sync --locked --no-dev --no-cache
 ENV PATH="/app/.venv/bin:$PATH"
 
-# Test tools live in their own stage, so the running app does not contain them.
+# Test tools stay out of the image we run.
 FROM base AS test
 RUN uv sync --locked --no-cache
 COPY . .

@@ -1,4 +1,4 @@
-"""Commands: setup, migrate, api."""
+"""Run with: python -m gawah setup, migrate or api."""
 
 import logging
 import sys
@@ -10,7 +10,7 @@ from gawah import db, setup
 
 def main() -> None:
     logging.basicConfig(level=logging.INFO, format="%(levelname)s %(name)s %(message)s")
-    # The driver logs raw database messages. We log only error types ourselves.
+    # psycopg logs raw database messages, which we never want in our logs.
     logging.getLogger("psycopg").setLevel(logging.CRITICAL)
     match sys.argv[1:]:
         case ["setup"]:

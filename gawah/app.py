@@ -12,29 +12,31 @@ from gawah import db, errors
 
 log = logging.getLogger("gawah")
 
-HEALTH_SECONDS = 3
+HEALTH_TIMEOUT_SECONDS = 3
 
 
-def create_app(info: str | None = None) -> FastAPI:
-    pool = db.create_pool(info or db.conninfo("app", db.read_secret("app_password")))
+def create_app(connection_details: str | None = None) -> FastAPI:
+    pool = db.create_pool(
+        connection_details or db.connection_string("app", db.read_secret("app_password"))
+    )
 
     @asynccontextmanager
     async def lifespan(_: FastAPI) -> AsyncIterator[None]:
-        # Does not wait for the database, so the app can start and report that it is down.
+        # Do not wait here. The app should start even if the database is down, and say so.
         await pool.open(wait=False)
         try:
             yield
         finally:
             await pool.close()
 
-    # The three None values turn off /docs, /redoc and /openapi.json.
+    # No public API docs: this turns off /docs, /redoc and /openapi.json.
     app = FastAPI(lifespan=lifespan, docs_url=None, redoc_url=None, openapi_url=None)
     errors.install(app)
 
     @app.get("/health")
     async def health() -> dict[str, str]:
         try:
-            async with asyncio.timeout(HEALTH_SECONDS), pool.connection() as conn:
+            async with asyncio.timeout(HEALTH_TIMEOUT_SECONDS), pool.connection() as conn:
                 await conn.execute("SELECT 1")
         except (psycopg.OperationalError, TimeoutError) as error:
             log.warning("health check failed: %s", type(error).__name__)

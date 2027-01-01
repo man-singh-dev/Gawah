@@ -1,4 +1,4 @@
-"""The app role, its permissions, the log settings and the witness rule."""
+"""What the database itself refuses, whatever the Python code does."""
 
 import psycopg
 import pytest

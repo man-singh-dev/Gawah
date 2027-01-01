@@ -1,4 +1,4 @@
-"""A fresh database for each run, and two owners with one row in every owner table."""
+"""Shared test setup: a fresh database per run, and two owners, Asha and Bilal."""
 
 from collections.abc import Iterator
 from dataclasses import dataclass, field
@@ -16,6 +16,10 @@ TEST_DATABASE = "gawah_test"
 type SyncConnection = psycopg.Connection[TupleRow]
 
 
+def admin_connection_string(database: str) -> str:
+    return db.connection_string("postgres", db.read_secret("postgres_password"), database)
+
+
 @pytest.fixture
 def anyio_backend() -> str:
     return "asyncio"
@@ -23,39 +27,39 @@ def anyio_backend() -> str:
 
 @pytest.fixture(scope="session")
 def database() -> str:
-    """Rebuild the test database with the real migrations. Returns its name."""
-    info = db.conninfo("postgres", db.read_secret("postgres_password"), "postgres")
-    name = sql.Identifier(TEST_DATABASE)
-    with psycopg.connect(info, autocommit=True) as conn:
-        conn.execute(sql.SQL("DROP DATABASE IF EXISTS {} WITH (FORCE)").format(name))
-        conn.execute(sql.SQL("CREATE DATABASE {}").format(name))
+    """Start from an empty test database and run the real migrations on it."""
+    connection_details = admin_connection_string("postgres")
+    database_name = sql.Identifier(TEST_DATABASE)
+    with psycopg.connect(connection_details, autocommit=True) as conn:
+        conn.execute(sql.SQL("DROP DATABASE IF EXISTS {} WITH (FORCE)").format(database_name))
+        conn.execute(sql.SQL("CREATE DATABASE {}").format(database_name))
     db.migrate(TEST_DATABASE)
     return TEST_DATABASE
 
 
 @pytest.fixture(scope="session")
-def app_info(database: str) -> str:
-    return db.conninfo("app", db.read_secret("app_password"), database)
+def app_connection_string(database: str) -> str:
+    return db.connection_string("app", db.read_secret("app_password"), database)
 
 
 @pytest.fixture
 def admin(database: str) -> Iterator[SyncConnection]:
-    """Connects as postgres. Only for preparing data and reading the catalog."""
-    info = db.conninfo("postgres", db.read_secret("postgres_password"), database)
-    with psycopg.connect(info, autocommit=True) as conn:
+    """Connected as postgres, only to prepare data and check what was stored."""
+    connection_details = admin_connection_string(database)
+    with psycopg.connect(connection_details, autocommit=True) as conn:
         yield conn
 
 
 @pytest.fixture
-def app_conn(app_info: str) -> Iterator[SyncConnection]:
-    """Connects as the app role, so row-level security applies."""
-    with psycopg.connect(app_info, autocommit=True) as conn:
+def app_conn(app_connection_string: str) -> Iterator[SyncConnection]:
+    """Connected as the app role, like the real app, so row-level security applies."""
+    with psycopg.connect(app_connection_string, autocommit=True) as conn:
         yield conn
 
 
 @dataclass(frozen=True)
 class Owner:
-    """One owner with one event, one memory and its only source."""
+    """The IDs of one owner who has a single row in every table."""
 
     user: UUID = field(default_factory=uuid4)
     device: UUID = field(default_factory=uuid4)
@@ -69,48 +73,52 @@ def act_as(conn: SyncConnection, owner: Owner) -> None:
 
 
 def create_owner(admin: SyncConnection) -> Owner:
-    o = Owner()
+    owner = Owner()
     with admin.transaction():
-        admin.execute("INSERT INTO users (id) VALUES (%s)", (o.user,))
-        admin.execute("INSERT INTO owner_state (user_id) VALUES (%s)", (o.user,))
-        admin.execute("INSERT INTO devices (user_id, id) VALUES (%s, %s)", (o.user, o.device))
+        admin.execute("INSERT INTO users (id) VALUES (%s)", (owner.user,))
+        admin.execute("INSERT INTO owner_state (user_id) VALUES (%s)", (owner.user,))
+        admin.execute(
+            "INSERT INTO devices (user_id, id) VALUES (%s, %s)", (owner.user, owner.device)
+        )
         row = admin.execute(
             "INSERT INTO events (user_id, captured_at, utc_offset_minutes, sequence, device_id,"
             " event_id, fingerprint, payload)"
             " VALUES (%s, '2026-12-29T18:20:00+05:30', 330, 1, %s, 'e-1', %s, %s) RETURNING id",
-            (o.user, o.device, b"fingerprint", "I decided to take the job."),
+            (owner.user, owner.device, b"fingerprint", "I decided to take the job."),
         ).fetchone()
         assert row is not None
-        event = row[0]
+        event_pk = row[0]
         admin.execute(
             "INSERT INTO memories (user_id, id, kind) VALUES (%s, %s, 'DECISION')",
-            (o.user, o.memory),
+            (owner.user, owner.memory),
         )
         admin.execute(
             "INSERT INTO memory_sources (user_id, memory_id, event_pk) VALUES (%s, %s, %s)",
-            (o.user, o.memory, event),
+            (owner.user, owner.memory, event_pk),
         )
-        admin.execute("INSERT INTO answers (user_id, id) VALUES (%s, %s)", (o.user, o.answer))
+        admin.execute(
+            "INSERT INTO answers (user_id, id) VALUES (%s, %s)", (owner.user, owner.answer)
+        )
         admin.execute(
             "INSERT INTO answer_citations (user_id, answer_id, memory_id, event_pk)"
             " VALUES (%s, %s, %s, %s)",
-            (o.user, o.answer, o.memory, event),
+            (owner.user, owner.answer, owner.memory, event_pk),
         )
         admin.execute(
-            "INSERT INTO entities (id, key_hmac) VALUES (%s, %s)", (o.entity, o.entity.bytes)
+            "INSERT INTO entities (id, key_hmac) VALUES (%s, %s)", (owner.entity, owner.entity.bytes)
         )
         admin.execute(
             "INSERT INTO entity_links (user_id, event_pk, entity_id, label)"
             " VALUES (%s, %s, %s, 'Ravi')",
-            (o.user, event, o.entity),
+            (owner.user, event_pk, owner.entity),
         )
         admin.execute(
             "INSERT INTO erase_audit (seq, user_id, erased_at, events, memories, devices, answers,"
             " links, prev_mac, mac)"
             " SELECT coalesce(max(seq), 0) + 1, %s, now(), 0, 0, 0, 0, 0, %s, %s FROM erase_audit",
-            (o.user, o.user.bytes, o.memory.bytes),
+            (owner.user, owner.user.bytes, owner.memory.bytes),
         )
-    return o
+    return owner
 
 
 @pytest.fixture

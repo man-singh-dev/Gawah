@@ -1,4 +1,4 @@
-"""Loophole 1: a query that forgets its user filter must not show another owner's rows."""
+"""Loophole 1: forgetting the user filter must not show someone else's rows."""
 
 import pytest
 from psycopg import sql
@@ -19,7 +19,7 @@ OWNER_TABLES = [
 
 
 def test_owner_table_list_is_complete(admin: SyncConnection) -> None:
-    """Fails when a migration adds an owner table that the test below does not cover."""
+    """Reminds us to add new owner tables to the list above."""
     rows = admin.execute(
         "SELECT table_name FROM information_schema.columns"
         " WHERE table_schema = 'public' AND column_name = 'user_id'"
@@ -31,16 +31,16 @@ def test_owner_table_list_is_complete(admin: SyncConnection) -> None:
 def test_rls_blocks_unfiltered_query(
     app_conn: SyncConnection, asha: Owner, bilal: Owner, table: str
 ) -> None:
-    # The mistake on purpose: no "WHERE user_id = ...".
-    unfiltered = sql.SQL("SELECT user_id FROM {}").format(sql.Identifier(table))
+    # The mistake we are testing: no "WHERE user_id = ...".
+    query_without_filter = sql.SQL("SELECT user_id FROM {}").format(sql.Identifier(table))
 
     with app_conn.transaction():
         act_as(app_conn, bilal)
-        seen = [row[0] for row in app_conn.execute(unfiltered)]
-    asha_rows = seen.count(asha.user)
+        owners_seen = [row[0] for row in app_conn.execute(query_without_filter)]
+    asha_rows = owners_seen.count(asha.user)
     assert asha_rows == 0, f"Bilal's query on {table} returned {asha_rows} of Asha's rows"
-    # Bilal still sees their own row, so the test does not pass just because nothing works.
-    assert seen == [bilal.user]
+    # Bilal must still see their own row, or an empty table would pass too.
+    assert owners_seen == [bilal.user]
 
-    # The setting ended with the transaction, so the same connection now sees nothing.
-    assert app_conn.execute(unfiltered).fetchall() == []
+    # The user setting ended with the transaction, so the connection is nobody again.
+    assert app_conn.execute(query_without_filter).fetchall() == []
