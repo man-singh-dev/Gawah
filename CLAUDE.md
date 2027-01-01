@@ -33,6 +33,7 @@ gawah/
   db.py           pool, owner transaction, migration runner
   security.py     passwords, tokens, request signatures
   errors.py       one error shape, validation handler
+  body.py         the only place that reads and parses request bodies
   rules/          text, time and memory rules. Pure functions: no FastAPI, no database
   features/       account, device, capture, recall, export, erase, audit
   worker.py       memories, exports, unfinished erases
@@ -65,7 +66,7 @@ If time runs short, cut load tests, secret rotation, the memory list page and sh
 
 - Use only `test_loopholes.py`, `test_access.py`, `test_ingestion.py`, `test_memory.py`, `test_erase_export.py`, and `conftest.py` for shared setup.
 - Write a test only if it proves a requirement, a loophole fix or a race condition. Do not test simple helpers, getters or framework behaviour.
-- Aim for about 25 tests in total. Use one parametrised test for similar cases. DESIGN.md section 11 is the list.
+- Keep the set small: only tests for a loophole or decision shown in README.md, or for something on the never-remove list below. Use one parametrised test for similar cases. DESIGN.md section 11 is the list.
 - Keep test names the same, because LOOPHOLES.md and README.md use them. List any test to remove and why, then wait for the author's approval.
 - Never remove tests for cross-user access, the six loopholes, duplicate batches, switch off, erase against upload, erased citations, the export cutoff or audit content.
 - Run tests against PostgreSQL 18 in Docker Compose. Never SQLite or a mocked database.

@@ -1,5 +1,9 @@
 """Shared test setup: a fresh database per run, and two owners, Asha and Bilal."""
 
+import hashlib
+import hmac
+import json
+import time
 from collections.abc import AsyncIterator, Iterator
 from contextlib import asynccontextmanager
 from dataclasses import dataclass, field
@@ -15,12 +19,16 @@ from gawah import db
 from gawah.app import create_app
 
 TEST_DATABASE = "gawah_test"
+PASSWORD = "correct horse battery"
 
 OWNER_TABLES = [
     "sessions",
+    "switch_reports",
     "owner_state",
     "devices",
     "events",
+    "event_conflicts",
+    "derive_tasks",
     "memories",
     "memory_sources",
     "answers",
@@ -83,6 +91,80 @@ async def running_app(connection_details: str) -> AsyncIterator[httpx.AsyncClien
         yield client
 
 
+def new_email() -> str:
+    return f"{uuid4()}@example.com"
+
+
+async def sign_up(client: httpx.AsyncClient, email: str) -> dict[str, str]:
+    """Creates an account and returns the header that signs its requests in."""
+    reply = await client.post("/v1/signup", json={"email": email, "password": PASSWORD})
+    assert reply.status_code == 201
+    return {"Authorization": f"Bearer {reply.json()['token']}"}
+
+
+@pytest.fixture
+async def pool(app_connection_string: str) -> AsyncIterator[db.Pool]:
+    async with db.create_pool(app_connection_string) as opened:
+        yield opened
+
+
+async def someone_is_waiting(pool: db.Pool) -> bool:
+    async with pool.connection() as conn:
+        cursor = await conn.execute(
+            "SELECT count(*) FROM pg_locks JOIN pg_database ON pg_database.oid = database"
+            " WHERE datname = current_database() AND locktype = 'advisory' AND NOT granted"
+        )
+        return await cursor.fetchone() != (0,)
+
+
+def make_event(event_id: str, **changes: object) -> dict[str, object]:
+    event: dict[str, object] = {
+        "eventId": event_id,
+        "sequence": 1,
+        "capturedAt": "2026-06-01T18:20:00+05:30",
+        "text": "I decided to take the Pune job.",
+    }
+    return event | changes
+
+
+@dataclass
+class Wearable:
+    """A registered device. It signs requests itself, following DESIGN.md and not our own code."""
+
+    client: httpx.AsyncClient
+    owner: dict[str, str]
+    id: str
+    secret: str
+
+    def sign(self, method: str, path: str, body: bytes, seconds_ago: int = 0) -> dict[str, str]:
+        timestamp = int(time.time()) - seconds_ago
+        text = f"{method}\n{path}\n{self.id}\n{timestamp}\n{hashlib.sha256(body).hexdigest()}"
+        signature = hmac.new(self.secret.encode(), text.encode(), hashlib.sha256).hexdigest()
+        return {
+            "Authorization": f"Gawah-HMAC device={self.id}, ts={timestamp}, sig={signature}"
+        }
+
+    async def send(
+        self, method: str, path: str, content: object, seconds_ago: int = 0
+    ) -> httpx.Response:
+        body = json.dumps(content).encode()
+        headers = self.sign(method, path, body, seconds_ago)
+        return await self.client.request(method, path, content=body, headers=headers)
+
+    async def switch(self, state: str, version: int | None = None) -> httpx.Response:
+        change = {"state": state} if version is None else {"state": state, "version": version}
+        return await self.send("PUT", f"/v1/devices/{self.id}/switch", change)
+
+    async def upload(self, *events: object) -> httpx.Response:
+        return await self.send("POST", "/v1/events:batch", {"events": events})
+
+
+async def register_device(client: httpx.AsyncClient, owner: dict[str, str]) -> Wearable:
+    reply = await client.post("/v1/devices", headers=owner)
+    assert reply.status_code == 201
+    return Wearable(client, owner, reply.json()["deviceId"], reply.json()["secret"])
+
+
 @dataclass(frozen=True)
 class Owner:
     """The IDs of one owner who has a single row in every table."""
@@ -112,7 +194,13 @@ def create_owner(admin: SyncConnection) -> Owner:
         )
         admin.execute("INSERT INTO owner_state (user_id) VALUES (%s)", (owner.user,))
         admin.execute(
-            "INSERT INTO devices (user_id, id) VALUES (%s, %s)", (owner.user, owner.device)
+            "INSERT INTO devices (user_id, id, registered_at) VALUES (%s, %s, now())",
+            (owner.user, owner.device),
+        )
+        admin.execute(
+            "INSERT INTO switch_reports (user_id, device_id, version, switch_on, reported_at)"
+            " VALUES (%s, %s, 0, false, now())",
+            (owner.user, owner.device),
         )
         row = admin.execute(
             "INSERT INTO events (user_id, captured_at, utc_offset_minutes, sequence, device_id,"
@@ -122,6 +210,14 @@ def create_owner(admin: SyncConnection) -> Owner:
         ).fetchone()
         assert row is not None
         event_pk = row[0]
+        admin.execute(
+            "INSERT INTO event_conflicts (user_id, device_id, event_id, fingerprint, seen_at)"
+            " VALUES (%s, %s, 'e-1', %s, now())",
+            (owner.user, owner.device, b"another fingerprint"),
+        )
+        admin.execute(
+            "INSERT INTO derive_tasks (user_id, event_pk) VALUES (%s, %s)", (owner.user, event_pk)
+        )
         admin.execute(
             "INSERT INTO memories (user_id, id, kind) VALUES (%s, %s, 'DECISION')",
             (owner.user, owner.memory),

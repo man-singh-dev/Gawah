@@ -11,6 +11,7 @@ from fastapi import APIRouter, Depends, Request
 from pydantic import AfterValidator, BaseModel, ConfigDict, Field
 
 from gawah import db, security
+from gawah.body import json_body
 from gawah.errors import ApiError
 
 SESSION_LENGTH = timedelta(hours=24)
@@ -131,7 +132,9 @@ def routes(pool: db.Pool, passwords: security.Passwords) -> APIRouter:
         address_limit.count(request.client.host if request.client else "unknown", now)
 
     @router.post("/signup", status_code=201)
-    async def sign_up(body: SignUp, request: Request) -> dict[str, str]:
+    async def sign_up(
+        request: Request, body: SignUp = Depends(json_body(SignUp))
+    ) -> dict[str, str]:
         now = datetime.now(UTC)
         count_address(request, now)
         # Hash first. It is slow, and must not hold a database connection meanwhile.
@@ -139,7 +142,9 @@ def routes(pool: db.Pool, passwords: security.Passwords) -> APIRouter:
         return (await create_account(pool, body.email, password_hash, now)).as_reply()
 
     @router.post("/login")
-    async def login(body: Login, request: Request) -> dict[str, str]:
+    async def login(
+        request: Request, body: Login = Depends(json_body(Login))
+    ) -> dict[str, str]:
         now = datetime.now(UTC)
         # Count before checking the password, or many guesses at once would all get through.
         count_address(request, now)

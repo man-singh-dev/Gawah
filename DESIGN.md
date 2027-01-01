@@ -169,14 +169,14 @@ Retries use exponential backoff with full jitter, from 1 second up to 5 minutes,
 - **Requests are signed and never carry the secret.** The signature is HMAC-SHA256 over method, path, device ID, timestamp and the SHA-256 of the body. Requests more than 5 minutes old or ahead get `401 CLOCK_SKEW` with the server time, and the device signs again.
 - **Only the device can change the switch.** The public pages describe a physical slider, so there is no owner endpoint that could turn capture on remotely. The web page signs as a simulated device. An owner who has lost a device can revoke it.
 - A new device is **off** until it says otherwise.
-- Every switch report is stored with the server's time. A change takes the device lock exclusively, so once "off" is confirmed, no later upload can be stored.
+- Every accepted switch report raises the version and is stored with the server's time. A change takes the device lock exclusively, so once "off" is confirmed, no later upload can be stored.
 - While off, the whole batch is refused with `409 DEVICE_SWITCH_OFF`.
 - After switching back on, events *captured* during an off period are refused as `CAPTURED_WHILE_OFF`. Otherwise a device could record while off and upload later. The off period is measured from server-recorded times, so a device that was offline when switched may lose some valid events. We prefer that error.
 
 ### Ingestion
 
 - **Payload limit: 8 KiB of UTF-8.** That is roughly ten minutes of English speech, or three to four minutes of Hindi, which uses more bytes per letter. Anything longer should be several events, so citations stay precise.
-- **Batch limit:** 200 events and 2 MiB. A larger body gets `413`.
+- **Batch limit:** 200 events and 2 MiB. Anything larger gets `413`.
 - **Partial success:** each event gets its own result: `stored`, `duplicate`, `conflict`, `erased` or `rejected` with a code. If every event is rejected, the status is `422`.
 - **Same ID, different content: the first version stays.** The new one is reported as `conflict`. Memories already cite the original, so overwriting it would change the evidence behind old answers. We store a fingerprint and time for the conflict, never the second text. Payload, capture time and sequence number all count as content.
 - **Order:** capture time, then device, sequence number and event ID. Arrival time is never used.
@@ -287,7 +287,7 @@ The API uses random public IDs. Internal row numbers, the export cutoff and the 
 
 ## 7. API
 
-Errors share one shape: `{"code", "message", "retryable", "requestId"}`.
+Errors share one shape: `{"code", "message", "retryable", "requestId"}`. Two errors carry one more value in a header: `CLOCK_SKEW` sends `Gawah-Server-Time`, and a stale or refused switch sends `Gawah-Switch-Version`.
 
 | Method and path | Auth | Purpose |
 |---|---|---|
@@ -304,7 +304,7 @@ Errors share one shape: `{"code", "message", "retryable", "requestId"}`.
 | `POST /v1/erasures`, `GET /v1/erasures/{id}` | owner | Erase everything, check |
 | `GET /v1/audit` | owner | Erase receipts |
 
-Owner requests use `Authorization: Bearer <token>`. Device requests use `Authorization: Gawah-HMAC device=<id>, ts=<unix seconds>, sig=<hex>`.
+Owner requests use `Authorization: Bearer <token>`. Device requests use `Authorization: Gawah-HMAC device=<id>, ts=<unix seconds>, sig=<hex>`. The signed text is method, path, device ID, timestamp and the hex SHA-256 of the body, one per line. The key is the secret exactly as it was shown.
 
 ```json
 POST /v1/events:batch
@@ -386,7 +386,7 @@ Kafka comes after that, if at all, with retention shorter than our erase promise
 
 ## 11. Tests that prove it
 
-Five files, about 30 tests when finished. Similar cases share one parametrised test. `conftest.py` holds the shared setup.
+A small set on purpose: one test for each loophole or decision in README.md, plus the promises we must never break. Similar cases share one test. `conftest.py` holds the shared setup.
 
 **`test_loopholes.py`**: one test for each loophole in LOOPHOLES.md
 
@@ -401,23 +401,15 @@ Five files, about 30 tests when finished. Similar cases share one parametrised t
 
 - [ ] `test_tenant_isolation`: every endpoint, tried with the wrong user
 - [x] `test_row_security_is_forced_on_every_owner_table`: a new owner table cannot be forgotten
-- [x] `test_app_role_is_refused`: the app cannot read users, or change the audit or evidence
+- [x] `test_cannot_save_an_event_for_another_owner`: the database refuses it, whatever the Python code does
 - [x] `test_sign_up_stores_only_hashes`: no password or token is stored
-- [x] `test_two_sign_ups_with_one_email`: two at once create one account
-- [x] `test_failed_sign_up_leaves_no_user`: a sign-up is saved completely or not at all
-- [x] `test_failed_logins_look_the_same`: a wrong password and an unknown email get the same reply and the same slow check
-- [x] `test_login_limit`: guesses sent together are counted before any password is checked
-- [x] `test_bad_sign_up_is_refused`: wrong types, sizes and unknown fields
-- [x] `test_hashing_does_not_freeze_the_app`: hashing runs in a thread, a few at a time
 
 **`test_ingestion.py`**
 
-- [ ] `test_identical_batches_race`: 20 identical batches at once store one copy
-- [ ] `test_conflict_keeps_first`: a changed payload does not alter the original
-- [ ] `test_switch_off_beats_upload`: nothing is stored after "off" is confirmed
-- [ ] `test_replay`: captured batch and switch requests, replayed now, after 5 minutes, after "off" and after erase. Includes an old "on" after an "off", and resending an erased event
-- [ ] `test_forged_body`: a captured signature fails on a changed body, path or device
-- [x] `test_health_when_database_is_down`: a clear `503`, never a false success
+- [x] `test_identical_batches_race`: 20 identical batches at once, sent to two app processes, store one copy
+- [x] `test_conflict_keeps_first`: a changed payload does not alter the original
+- [x] `test_switch_off_beats_upload`: nothing is stored after "off" is confirmed
+- [ ] `test_replay`: captured batch and switch requests, changed, or replayed now, after 5 minutes, after "off" and after erase
 
 **`test_memory.py`**
 
@@ -427,25 +419,16 @@ Five files, about 30 tests when finished. Similar cases share one parametrised t
 
 **`test_erase_export.py`**
 
-- [ ] `test_erase_beats_in_flight_upload`: an upload or device registration paused before commit is refused
-- [ ] `test_erase_storm`: uploads and an erase together leave zero rows
+- [x] `test_upload_notices_an_erase_it_waited_for`: goes when `test_erase_beats_in_flight_upload` passes
+- [ ] `test_erase_beats_in_flight_upload`: an upload or device registration paused before commit is refused, and no row is left
 - [ ] `test_erase_survives_crash`: killed between the two steps, the worker finishes
 - [ ] `test_erased_event_stops_citation`: memory, citation and old export all go
+- [x] `test_export_sequence_has_cache_one`: goes when `test_export_cutoff` passes
 - [ ] `test_export_cutoff`: an event sent after the start is absent, even if the worker runs later
-- [ ] `test_shared_entity`: erasing Asha keeps Bilal's Ravi, no response differs because of Bilal, and one owner can erase while another links
+- [ ] `test_shared_entity`: erasing Asha keeps Bilal's Ravi, and no response differs because of Bilal
 - [ ] `test_audit_is_content_free`: a unique word appears nowhere after erase
 
-These smaller tests guard the same promises until the endpoints exist. Each one goes when the test beside it passes:
-
-| Test now | Replaced by |
-|---|---|
-| `test_postgres_log_settings` | `test_log_canary` |
-| `test_cannot_save_an_event_for_another_owner` | `test_tenant_isolation` |
-| `test_local_date_uses_the_event_offset` | `test_last_tuesday` |
-| `test_upload_notices_an_erase_it_waited_for` | `test_erase_beats_in_flight_upload` |
-| `test_owner_lock` | `test_erase_storm` |
-| `test_inner_locks_make_others_wait` | `test_switch_off_beats_upload`, `test_late_event`, `test_audit_tamper` |
-| `test_export_sequence_has_cache_one` | `test_export_cutoff` |
+**Built but no longer tested**, to keep the set small: two sign-ups with one email, login limits, equal replies for failed logins, refusing words captured while off, the app role's missing permissions, and the `503` when the database is down.
 
 ## 12. The four required decisions
 

@@ -22,13 +22,17 @@ class ApiError(Exception):
         *,
         retryable: bool = False,
         retry_after: int | None = None,
+        headers: dict[str, str] | None = None,
     ) -> None:
         super().__init__(code)
         self.status = status
         self.code = code
         self.message = message
         self.retryable = retryable
-        self.retry_after = retry_after
+        # The body has one fixed shape, so anything extra travels in a header.
+        self.headers = dict(headers or {})
+        if retry_after is not None:
+            self.headers["Retry-After"] = str(retry_after)
 
 
 def database_unavailable() -> ApiError:
@@ -42,10 +46,9 @@ def database_unavailable() -> ApiError:
 
 
 def error_response(error: ApiError, request_id: str) -> JSONResponse:
-    headers = {} if error.retry_after is None else {"Retry-After": str(error.retry_after)}
     return JSONResponse(
         status_code=error.status,
-        headers=headers,
+        headers=error.headers,
         content={
             "code": error.code,
             "message": error.message,
@@ -96,12 +99,12 @@ async def _invalid_request(request: Request, error: Exception) -> JSONResponse:
     """FastAPI's own reply repeats the input, such as a password. This one only names our fields."""
     assert isinstance(error, RequestValidationError)
     fields: set[str] = set()
-    message = "The request body is missing or is not valid JSON."
+    message = "The request body must be a JSON object."
     for problem in error.errors():
         if problem["type"] == "extra_forbidden":
             # The sender chose this name, so it could be private text too.
             fields.add("an unknown field")
-        elif problem["type"] != "json_invalid" and len(problem["loc"]) > 1:
+        elif len(problem["loc"]) > 1:
             # The first part only says "body".
             fields.add(".".join(str(part) for part in problem["loc"][1:]))
     if fields:

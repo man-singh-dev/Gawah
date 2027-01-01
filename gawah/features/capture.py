@@ -1,0 +1,215 @@
+"""Receiving events from a device."""
+
+from dataclasses import dataclass
+from datetime import UTC, datetime
+from typing import Annotated, Any
+from uuid import UUID
+
+from fastapi import APIRouter, Request
+from fastapi.responses import JSONResponse
+from pydantic import BaseModel, ConfigDict, Field, PlainValidator
+
+from gawah import db, security
+from gawah.body import parse_json
+from gawah.errors import ApiError
+from gawah.features.device import (
+    SignedRequest,
+    check_signature,
+    device_transaction,
+    switch_version_header,
+)
+from gawah.rules.event import Event, check_event, valid_event_id
+
+MOST_BATCH_BYTES = 2 * 1024 * 1024
+MOST_EVENTS = 200
+
+
+def _any_string(value: object) -> str:
+    if not isinstance(value, str):
+        raise ValueError("must be a string")
+    return value
+
+
+# Pydantic's own str refuses broken Unicode, which would fail the whole batch.
+# We want to refuse only that event.
+type AnyString = Annotated[str, PlainValidator(_any_string)]
+
+
+class SentEvent(BaseModel):
+    model_config = ConfigDict(strict=True, extra="forbid")
+    eventId: AnyString
+    sequence: int
+    capturedAt: AnyString
+    text: AnyString
+
+
+class Batch(BaseModel):
+    model_config = ConfigDict(strict=True, extra="forbid")
+    events: Annotated[list[SentEvent], Field(min_length=1)]
+
+
+@dataclass(frozen=True)
+class Result:
+    status: str
+    code: str | None = None
+
+
+def rejected(code: str) -> Result:
+    return Result("rejected", code)
+
+
+async def _stored_fingerprints(
+    conn: db.Connection, device_id: UUID, event_ids: list[str]
+) -> dict[str, bytes]:
+    rows = await conn.execute(
+        "SELECT event_id, fingerprint FROM events WHERE device_id = %s AND event_id = ANY(%s)",
+        (device_id, event_ids),
+    )
+    return {event_id: fingerprint for event_id, fingerprint in await rows.fetchall()}
+
+
+async def _captured_while_off(
+    conn: db.Connection, device_id: UUID, events: list[Event]
+) -> set[Event]:
+    """Looks up the last switch report at or before each capture time.
+
+    No report at all means it was captured before registration, which is allowed.
+    """
+    rows = await conn.execute(
+        "SELECT place FROM unnest(%s::timestamptz[]) WITH ORDINALITY AS sent(captured_at, place)"
+        " CROSS JOIN LATERAL (SELECT switch_on FROM switch_reports"
+        "  WHERE device_id = %s AND reported_at <= sent.captured_at"
+        "  ORDER BY version DESC LIMIT 1) AS latest"
+        " WHERE NOT latest.switch_on",
+        ([event.captured_at for event in events], device_id),
+    )
+    return {events[place - 1] for (place,) in await rows.fetchall()}
+
+
+async def _insert_events(
+    conn: db.Connection, signed: SignedRequest, events: list[Event]
+) -> set[str]:
+    """Returns the IDs that were new. Another upload may have stored the rest a moment ago."""
+    # Sorted, so two identical batches wait for each other instead of deadlocking.
+    events = sorted(events, key=lambda event: event.event_id)
+    rows = await conn.execute(
+        "INSERT INTO events (user_id, device_id, event_id, sequence, captured_at,"
+        " utc_offset_minutes, fingerprint, payload)"
+        " SELECT %s::uuid, %s::uuid, sent.* FROM unnest(%s::text[], %s::bigint[],"
+        " %s::timestamptz[], %s::smallint[], %s::bytea[], %s::text[]) AS sent"
+        " ON CONFLICT DO NOTHING RETURNING event_id, id",
+        (
+            signed.user_id,
+            signed.device_id,
+            [event.event_id for event in events],
+            [event.sequence for event in events],
+            [event.captured_at for event in events],
+            [event.offset_minutes for event in events],
+            [event.fingerprint for event in events],
+            [event.text for event in events],
+        ),
+    )
+    stored = {event_id: event_pk for event_id, event_pk in await rows.fetchall()}
+    await conn.execute(
+        "INSERT INTO derive_tasks (user_id, event_pk) SELECT %s::uuid, unnest(%s::bigint[])",
+        (signed.user_id, sorted(stored.values())),
+    )
+    return set(stored)
+
+
+async def _save_conflicts(
+    conn: db.Connection, signed: SignedRequest, conflicts: set[tuple[str, bytes]], now: datetime
+) -> None:
+    for event_id, fingerprint in sorted(conflicts):
+        await conn.execute(
+            "INSERT INTO event_conflicts (user_id, device_id, event_id, fingerprint, seen_at)"
+            " VALUES (%s, %s, %s, %s, %s) ON CONFLICT DO NOTHING",
+            (signed.user_id, signed.device_id, event_id, fingerprint, now),
+        )
+
+
+async def final_check(conn: db.Connection, erase_epoch: int) -> None:
+    """Did an erase start while we were writing? It raises the epoch before it waits for our lock."""
+    await db.check_erase_epoch(conn, erase_epoch)
+
+
+async def store_batch(
+    pool: db.Pool, signed: SignedRequest, checked: list[Event | str], now: datetime
+) -> tuple[list[Result], int]:
+    """One transaction for the whole batch. Returns a result per event and the switch version."""
+    async with device_transaction(pool, signed, alone=False) as (conn, switch):
+        if not switch.is_on:
+            raise ApiError(
+                409,
+                "DEVICE_SWITCH_OFF",
+                "The device is switched off.",
+                headers=switch_version_header(switch.version),
+            )
+        events = [event for event in checked if isinstance(event, Event)]
+        fingerprints = await _stored_fingerprints(
+            conn, signed.device_id, [event.event_id for event in events]
+        )
+        unseen = [event for event in events if event.event_id not in fingerprints]
+        while_off = await _captured_while_off(conn, signed.device_id, unseen)
+        new: dict[str, Event] = {}
+        for event in unseen:
+            if event not in while_off:
+                new.setdefault(event.event_id, event)  # The first version wins.
+        stored = await _insert_events(conn, signed, list(new.values()))
+        # Includes what another upload stored while we waited for it.
+        fingerprints |= await _stored_fingerprints(conn, signed.device_id, list(new))
+
+        results: list[Result] = []
+        conflicts: set[tuple[str, bytes]] = set()
+        for item in checked:
+            if isinstance(item, str):
+                results.append(rejected(item))
+            elif new.get(item.event_id) is item and item.event_id in stored:
+                results.append(Result("stored"))
+            elif item in while_off:
+                results.append(rejected("CAPTURED_WHILE_OFF"))
+            elif item.fingerprint == fingerprints[item.event_id]:
+                results.append(Result("duplicate"))
+            else:
+                conflicts.add((item.event_id, item.fingerprint))
+                results.append(Result("conflict"))
+        await _save_conflicts(conn, signed, conflicts, now)
+        await final_check(conn, signed.erase_epoch)
+    return results, switch.version
+
+
+def routes(pool: db.Pool, master_key: str) -> APIRouter:
+    router = APIRouter(prefix="/v1")
+    # Fewer than the pool has, so uploads always leave connections for login and erase.
+    turns = security.Turns(at_once=6, wait_seconds=5)
+
+    @router.post("/events:batch")
+    async def receive_events(request: Request) -> JSONResponse:
+        now = datetime.now(UTC)
+        signed = await check_signature(pool, master_key, request, MOST_BATCH_BYTES, now)
+        sent = parse_json(Batch, signed.body).events
+        if len(sent) > MOST_EVENTS:
+            raise ApiError(413, "TOO_MANY_EVENTS", f"Send at most {MOST_EVENTS} events at once.")
+        checked = [
+            check_event(event.eventId, event.sequence, event.capturedAt, event.text, now)
+            for event in sent
+        ]
+        async with turns.take():
+            results, switch_version = await db.retry_deadlocks(
+                lambda: store_batch(pool, signed, checked, now)
+            )
+        replies: list[dict[str, Any]] = []
+        for event, result in zip(sent, results, strict=True):
+            # A badly formed ID could be any text, so we do not send it back.
+            reply = {
+                "eventId": event.eventId if valid_event_id(event.eventId) else None,
+                "status": result.status,
+            }
+            replies.append(reply if result.code is None else reply | {"code": result.code})
+        all_rejected = all(result.status == "rejected" for result in results)
+        return JSONResponse(
+            status_code=422 if all_rejected else 200,
+            content={"results": replies, "switchVersion": switch_version},
+        )
+
+    return router

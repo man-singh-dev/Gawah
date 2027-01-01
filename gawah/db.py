@@ -2,7 +2,7 @@
 
 import hashlib
 import os
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Awaitable, Callable
 from contextlib import asynccontextmanager
 from pathlib import Path
 from uuid import UUID
@@ -112,6 +112,16 @@ async def new_owner_transaction(pool: Pool, owner_id: UUID) -> AsyncIterator[Con
     """Only for sign-up. The owner does not exist yet, so there is no erase epoch to compare."""
     async with _locked_transaction(pool, owner_id, alone=False, wait_seconds=5) as conn:
         yield conn
+
+
+async def retry_deadlocks[Result](work: Callable[[], Awaitable[Result]]) -> Result:
+    """Our lock order should prevent deadlocks. If one still happens, nothing was saved, so try again."""
+    for _ in range(2):
+        try:
+            return await work()
+        except psycopg.errors.DeadlockDetected:
+            pass
+    return await work()
 
 
 def ensure_app_role(conn: psycopg.Connection[TupleRow], password: str) -> None:

@@ -1,9 +1,22 @@
 """One test for each loophole in LOOPHOLES.md."""
 
+import json
+from datetime import UTC, datetime, timedelta
+
 import pytest
 from psycopg import sql
 
-from tests.conftest import OWNER_TABLES, Owner, SyncConnection, act_as, running_app
+from tests.conftest import (
+    OWNER_TABLES,
+    Owner,
+    SyncConnection,
+    act_as,
+    make_event,
+    new_email,
+    register_device,
+    running_app,
+    sign_up,
+)
 
 
 @pytest.mark.parametrize("table", OWNER_TABLES)
@@ -26,7 +39,7 @@ def test_rls_blocks_unfiltered_query(
     assert app_conn.execute(query_without_filter).fetchall() == []
 
 
-async def test_log_canary(app_connection_string: str) -> None:
+async def test_log_canary(app_connection_string: str, admin: SyncConnection) -> None:
     """Loophole 4: an error reply must not repeat what the user typed."""
     async with running_app(app_connection_string) as client:
         # The email is missing, so the sign-up is refused.
@@ -37,15 +50,98 @@ async def test_log_canary(app_connection_string: str) -> None:
     assert reply.json()["code"] == "INVALID_REQUEST"
     assert "email" in reply.json()["message"]
 
+    async with running_app(app_connection_string) as client:
+        device = await register_device(client, await sign_up(client, new_email()))
+        await device.switch("on", 0)
+        # The text is an object and not a string, and the event ID is private text.
+        reply = await device.upload(make_event("e-1", text={"x": "CANARY words"}))
+        bad_id = await device.upload(make_event("CANARY words"))
+    assert (reply.status_code, reply.json()["code"]) == (422, "INVALID_REQUEST")
+    assert "CANARY" not in reply.text, f"the reply repeated the event: {reply.text}"
+    assert "text" in reply.json()["message"]
+    assert bad_id.json()["results"] == [
+        {"eventId": None, "status": "rejected", "code": "INVALID_EVENT_ID"}
+    ]
 
-def test_postgres_log_settings(admin: SyncConnection) -> None:
-    """Loophole 4 again: PostgreSQL's own log can repeat private text too."""
-    rows = admin.execute(
-        "SELECT name, setting FROM pg_settings WHERE name IN ('log_error_verbosity',"
-        " 'log_min_error_statement', 'log_parameter_max_length_on_error')"
-    )
-    assert {row[0]: row[1] for row in rows} == {
+    # PostgreSQL's own log repeats private text too, unless these are set.
+    for name, safe_value in {
         "log_error_verbosity": "terse",
         "log_min_error_statement": "panic",
         "log_parameter_max_length_on_error": "0",
-    }
+    }.items():
+        assert admin.execute("SELECT current_setting(%s)", (name,)).fetchone() == (safe_value,)
+
+
+async def test_hostile_input(app_connection_string: str, admin: SyncConnection) -> None:
+    """Loophole 3, and every row of the input table in DESIGN.md section 14."""
+    now = datetime.now(UTC)
+    sql_text = "'); DROP TABLE events; -- %s {x} <script>"
+    cases: list[tuple[dict[str, object], str]] = [
+        ({"text": ""}, "EMPTY_PAYLOAD"),
+        ({"text": " \n\t "}, "EMPTY_PAYLOAD"),
+        ({"text": "a" * 8192}, "stored"),
+        ({"text": "a" * 8193}, "PAYLOAD_TOO_LARGE"),
+        # 2,731 characters, but 8,193 bytes.
+        ({"text": "\u6c34" * 2731}, "PAYLOAD_TOO_LARGE"),
+        ({"text": "nul \0"}, "INVALID_TEXT"),
+        ({"text": "half a letter \ud83d"}, "INVALID_TEXT"),
+        ({"text": "\ufdfa" * 2000}, "stored"),
+        ({"text": "\u202ehidden\u200b"}, "stored"),
+        ({"text": sql_text}, "stored"),
+        ({"eventId": "x" * 129}, "INVALID_EVENT_ID"),
+        ({"eventId": "a' OR 1=1"}, "INVALID_EVENT_ID"),
+        ({"sequence": -1}, "INVALID_SEQUENCE"),
+        ({"sequence": 2**53 - 1}, "stored"),
+        ({"sequence": 2**53}, "INVALID_SEQUENCE"),
+        ({"sequence": 10**30}, "INVALID_SEQUENCE"),
+        ({"capturedAt": "2026-02-30T10:00:00+05:30"}, "INVALID_TIME"),
+        ({"capturedAt": "2026-02-20T10:00:60+05:30"}, "INVALID_TIME"),
+        ({"capturedAt": "2026-02-20T10:00:00"}, "INVALID_TIME"),
+        ({"capturedAt": "2026-02-20T10:00:00+19:00"}, "INVALID_TIME"),
+        ({"capturedAt": "2026-02-20"}, "INVALID_TIME"),
+        ({"capturedAt": "1767000000"}, "INVALID_TIME"),
+        ({"capturedAt": "1999-12-31T10:00:00+05:30"}, "TIME_OUT_OF_RANGE"),
+        ({"capturedAt": "0001-01-01T00:00:00+14:00"}, "TIME_OUT_OF_RANGE"),
+        ({"capturedAt": "9999-12-31T23:59:59-12:00"}, "TIME_OUT_OF_RANGE"),
+        ({"capturedAt": (now + timedelta(minutes=4)).isoformat()}, "stored"),
+        ({"capturedAt": (now + timedelta(minutes=7)).isoformat()}, "TIME_OUT_OF_RANGE"),
+        ({"text": "same ID twice", "eventId": "twice"}, "stored"),
+        ({"text": "same ID twice", "eventId": "twice"}, "duplicate"),
+        ({"text": "but other words", "eventId": "twice"}, "conflict"),
+    ]
+    event = json.dumps(make_event("e-1"))
+    bodies: list[tuple[str, int]] = [
+        ('{"events":[], "events":[' + event + "]}", 400),
+        ("[" * 200_000, 400),
+        ('{"events": NaN}', 400),
+        ("", 400),
+        ("[]", 422),
+        ('{"events":[]}', 422),
+        ('{"userId":"x","events":[' + event + "]}", 422),
+        ('{"events":[' + event.replace('"sequence": 1', '"sequence": "1"') + "]}", 422),
+        ('{"events":[' + ",".join([event] * 201) + "]}", 413),
+        (" " * (2 * 1024 * 1024 + 1), 413),
+    ]
+    path = "/v1/events:batch"
+    async with running_app(app_connection_string) as client:
+        device = await register_device(client, await sign_up(client, new_email()))
+        await device.switch("on", 0)
+        events = [make_event(f"e-{place}") | change for place, (change, _) in enumerate(cases)]
+        reply = await device.upload(*events)
+        assert reply.status_code == 200
+        outcomes = [
+            result.get("code", result["status"]) for result in reply.json()["results"]
+        ]
+        assert outcomes == [expected for _, expected in cases]
+
+        for body, expected_status in bodies:
+            content = body.encode()
+            reply = await client.post(path, content=content, headers=device.sign("POST", path, content))
+            assert reply.status_code == expected_status, (body[:60], reply.text)
+        headers = device.sign("POST", path, b"x") | {"Content-Encoding": "gzip"}
+        assert (await client.post(path, content=b"x", headers=headers)).status_code == 415
+    # Stored exactly as sent.
+    found = admin.execute(
+        "SELECT count(*) FROM events WHERE device_id = %s AND payload = %s", (device.id, sql_text)
+    ).fetchone()
+    assert found == (1,)

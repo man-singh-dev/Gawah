@@ -1,13 +1,15 @@
-"""Password hashing, login tokens and login limits."""
+"""Password hashing, login tokens, login limits and request signatures."""
 
 import asyncio
 import hashlib
+import hmac
 import math
 import secrets
 from collections import Counter
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from datetime import UTC, datetime, timedelta
+from uuid import UUID
 
 from argon2 import PasswordHasher
 from argon2.exceptions import VerifyMismatchError
@@ -15,18 +17,15 @@ from argon2.exceptions import VerifyMismatchError
 from gawah.errors import ApiError
 
 
-class Passwords:
-    """Argon2id is slow and uses 64 MiB a time on purpose, so only a few may run at once."""
+class Turns:
+    """Lets a few requests do the same kind of work at once. The rest wait, then get a 503."""
 
-    def __init__(self, at_once: int = 4, wait_seconds: float = 5) -> None:
-        # PasswordHasher uses Argon2id unless told otherwise. memory_cost is in KiB.
-        self._hasher = PasswordHasher(time_cost=3, memory_cost=64 * 1024, parallelism=4)
-        self._nobodys_hash = self._hasher.hash(new_token())
+    def __init__(self, at_once: int, wait_seconds: float) -> None:
         self._free_places = asyncio.Semaphore(at_once)
         self._wait_seconds = wait_seconds
 
     @asynccontextmanager
-    async def wait_for_turn(self) -> AsyncIterator[None]:
+    async def take(self) -> AsyncIterator[None]:
         try:
             async with asyncio.timeout(self._wait_seconds):
                 await self._free_places.acquire()
@@ -39,14 +38,24 @@ class Passwords:
         finally:
             self._free_places.release()
 
+
+class Passwords:
+    """Argon2id is slow and uses 64 MiB a time on purpose, so only a few may run at once."""
+
+    def __init__(self, at_once: int = 4, wait_seconds: float = 5) -> None:
+        # PasswordHasher uses Argon2id unless told otherwise. memory_cost is in KiB.
+        self._hasher = PasswordHasher(time_cost=3, memory_cost=64 * 1024, parallelism=4)
+        self._nobodys_hash = self._hasher.hash(new_token())
+        self.turns = Turns(at_once, wait_seconds)
+
     async def hash(self, password: str) -> str:
-        async with self.wait_for_turn():
+        async with self.turns.take():
             # In a thread, because hashing here would freeze every other request.
             return await asyncio.to_thread(self._hasher.hash, password)
 
     async def matches(self, password: str, password_hash: str | None) -> bool:
         """Pass None for an unknown email. It does the same slow work, so timing gives little away."""
-        async with self.wait_for_turn():
+        async with self.turns.take():
             return await asyncio.to_thread(
                 self._check, password, password_hash or self._nobodys_hash
             )
@@ -56,6 +65,21 @@ class Passwords:
             return self._hasher.verify(password_hash, password)
         except VerifyMismatchError:
             return False
+
+
+def device_secret(master_key: str, device_id: UUID, version: int) -> str:
+    """Worked out when needed and never stored, so a stolen database has no device secrets."""
+    return hmac.new(
+        bytes.fromhex(master_key), f"{device_id}:{version}".encode(), hashlib.sha256
+    ).hexdigest()
+
+
+def sign_request(
+    secret: str, method: str, path: str, device_id: UUID, timestamp: str, body: bytes
+) -> str:
+    body_hash = hashlib.sha256(body).hexdigest()
+    signed_text = f"{method}\n{path}\n{device_id}\n{timestamp}\n{body_hash}"
+    return hmac.new(secret.encode(), signed_text.encode(), hashlib.sha256).hexdigest()
 
 
 class AttemptLimit:
