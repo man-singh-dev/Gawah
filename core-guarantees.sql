@@ -5,7 +5,7 @@
 -- The setup container cannot do this. It runs before the database starts, because it also creates the database's own password.
 -- Run this file as a role that can bypass row-level security (the Docker "postgres" user can).
 -- The SECURITY DEFINER functions below need that to see every owner's rows.
--- Still to add: offset and local date on events; record_no on devices, switch_reports and answers; login and token functions.
+-- Still to add: offset and local date on events; record_no on devices, switch_reports and answers; email and password_hash on users, with an insert grant on only those columns and id; sessions; login and token functions.
 
 create table users(id uuid primary key);
 create table owner_state(user_id uuid primary key references users, erase_epoch int not null default 0, erased_until timestamptz);
@@ -50,7 +50,7 @@ grant select,insert,update on owner_state to app; -- no delete: it holds the las
 grant select,insert,update,delete on devices,memories,answers to app;
 -- No update here: evidence is added or erased, never rewritten or moved. The triggers above do not check updates.
 grant select,insert,delete on events,memory_sources,answer_citations,entity_links to app;
-grant select,insert on entities to app; grant update(key_hmac) on entities to app; -- no grant on users: login goes through a function
+grant select,insert on entities to app; grant update(key_hmac) on entities to app; -- users: sign-up may insert id, email and password_hash, nothing else. Login reads through a function
 revoke all on function gc_entities(uuid[]) from public; grant execute on function gc_entities(uuid[]) to app;
 grant usage on sequence record_no to app;
 -- Counts are integers, so this table has no place for deleted text.

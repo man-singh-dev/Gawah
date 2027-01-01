@@ -7,6 +7,7 @@ from psycopg import sql
 from tests.conftest import Owner, SyncConnection, act_as
 
 OWNER_TABLES = [
+    "sessions",
     "owner_state",
     "devices",
     "events",

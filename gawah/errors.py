@@ -3,6 +3,7 @@
 import logging
 import uuid
 
+import psycopg
 from fastapi import FastAPI, Request
 from fastapi.responses import JSONResponse
 from starlette.exceptions import HTTPException
@@ -27,6 +28,16 @@ class ApiError(Exception):
         self.message = message
         self.retryable = retryable
         self.retry_after = retry_after
+
+
+def database_unavailable() -> ApiError:
+    return ApiError(
+        503,
+        "DATABASE_UNAVAILABLE",
+        "The service is temporarily unavailable.",
+        retryable=True,
+        retry_after=5,
+    )
 
 
 def error_response(error: ApiError, request_id: str) -> JSONResponse:
@@ -80,6 +91,12 @@ async def _api_error(request: Request, error: Exception) -> JSONResponse:
     return error_response(error, request.state.request_id)
 
 
+async def _database_error(request: Request, error: Exception) -> JSONResponse:
+    # Only the type. The message can contain row values.
+    log.warning("database problem: %s", type(error).__name__)
+    return error_response(database_unavailable(), request.state.request_id)
+
+
 async def _http_error(request: Request, error: Exception) -> JSONResponse:
     assert isinstance(error, HTTPException)
     names = {404: ("NOT_FOUND", "Not found."), 405: ("METHOD_NOT_ALLOWED", "Method not allowed.")}
@@ -90,4 +107,6 @@ async def _http_error(request: Request, error: Exception) -> JSONResponse:
 def install(app: FastAPI) -> None:
     app.add_exception_handler(ApiError, _api_error)
     app.add_exception_handler(HTTPException, _http_error)
+    # Connection lost, no free connection or a lock wait that took too long.
+    app.add_exception_handler(psycopg.OperationalError, _database_error)
     app.add_middleware(ErrorBoundary)

@@ -6,7 +6,7 @@ DESIGN.md is the specification. Read all of it and `core-guarantees.sql` before 
 
 1. Every owner transaction: set `app.user_id`, take the owner lock as its own statement, then read. Isolation is `READ COMMITTED`.
 2. Lock order is owner, device, derive, entities, audit. Sort rows before inserting.
-3. The app connects as the `app` role, never as the table owner. Use `SECURITY DEFINER` functions only for login, token and device lookup, job claiming, entity cleanup and the audit head.
+3. The app connects as the `app` role, never as the table owner. Use `SECURITY DEFINER` functions only for login, token and device lookup, job claiming, entity cleanup and the audit head. Sign-up does not need one: the app role may insert `id`, `email` and `password_hash` into `users`, but never read, change or delete a user.
 4. The cutoff sequence uses `CACHE 1` and is read only while holding the owner lock.
 5. Recompute memories by changing only the sources that differ. Never delete and recreate them.
 6. Never log payloads, questions, names, tokens, secrets or raw SQL errors.
@@ -47,9 +47,9 @@ tests/
 Finish each step, run its tests, and show the output before starting the next.
 
 1. Docker Compose, SQL migrations, roles, `fence.py`, health check, and loophole 1 with `test_rls_blocks_unfiltered_query`
-2. Accounts, tokens, `test_tenant_isolation` (starts here, when endpoints exist), extended with each new endpoint
+2. Accounts, tokens, `test_tenant_isolation` (starts here, when endpoints exist), extended with each new endpoint, and loophole 4 with `test_log_canary`: a sign-up with no email must not repeat the password
 3. Devices, signed requests and switch
-4. Ingestion: duplicates, conflicts, limits
+4. Ingestion: duplicates, conflicts, limits. Extend `test_log_canary` to event text
 5. Time parser and memory rules as pure functions, then the derive worker
 6. Recall and citations
 7. Erase one event, then erase everything, including crash recovery

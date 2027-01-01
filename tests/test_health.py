@@ -1,23 +1,9 @@
 """Health check with the database up and down."""
 
-from collections.abc import AsyncIterator
-from contextlib import asynccontextmanager
-
-import httpx
 import pytest
 from psycopg.conninfo import make_conninfo
 
-from gawah.app import create_app
-
-
-@asynccontextmanager
-async def running_app(connection_details: str) -> AsyncIterator[httpx.AsyncClient]:
-    app = create_app(connection_details)
-    async with (
-        app.router.lifespan_context(app),
-        httpx.AsyncClient(transport=httpx.ASGITransport(app), base_url="http://test") as client,
-    ):
-        yield client
+from tests.conftest import running_app
 
 
 async def test_health_when_database_is_up(app_connection_string: str) -> None:

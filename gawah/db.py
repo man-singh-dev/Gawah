@@ -71,14 +71,9 @@ async def check_erase_epoch(conn: Connection, expected: int) -> None:
 
 
 @asynccontextmanager
-async def owner_transaction(
-    pool: Pool, owner_id: UUID, erase_epoch: int, *, alone: bool = False, wait_seconds: float = 5
+async def _locked_transaction(
+    pool: Pool, owner_id: UUID, *, alone: bool, wait_seconds: float
 ) -> AsyncIterator[Connection]:
-    """Every read or write of an owner's data happens inside one of these.
-
-    erase_epoch is the value seen when the request was signed in.
-    alone=True keeps out everyone else working on this owner, as an erase needs.
-    """
     async with pool.connection() as conn, conn.transaction():
         await conn.execute("SELECT set_config('app.user_id', %s, true)", (str(owner_id),))
         await conn.execute(
@@ -87,7 +82,29 @@ async def owner_transaction(
         # The lock must be its own statement. The read after it then sees what
         # the previous holder committed while we were waiting.
         await fence.lock_owner(conn, owner_id, alone=alone)
+        yield conn
+
+
+@asynccontextmanager
+async def owner_transaction(
+    pool: Pool, owner_id: UUID, erase_epoch: int, *, alone: bool = False, wait_seconds: float = 5
+) -> AsyncIterator[Connection]:
+    """Every read or write of an owner's data happens inside one of these.
+
+    erase_epoch is the value seen when the request was signed in.
+    alone=True keeps out everyone else working on this owner, as an erase needs.
+    """
+    async with _locked_transaction(
+        pool, owner_id, alone=alone, wait_seconds=wait_seconds
+    ) as conn:
         await check_erase_epoch(conn, erase_epoch)
+        yield conn
+
+
+@asynccontextmanager
+async def new_owner_transaction(pool: Pool, owner_id: UUID) -> AsyncIterator[Connection]:
+    """Only for sign-up. The owner does not exist yet, so there is no erase epoch to compare."""
+    async with _locked_transaction(pool, owner_id, alone=False, wait_seconds=5) as conn:
         yield conn
 
 

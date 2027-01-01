@@ -17,9 +17,21 @@ def test_app_role_has_no_special_powers(app_conn: SyncConnection) -> None:
     assert owned == (0,)
 
 
-def test_app_cannot_read_users(app_conn: SyncConnection) -> None:
+@pytest.mark.parametrize(
+    "statement",
+    ["SELECT id FROM users", "UPDATE users SET email = 'x@example.com'", "DELETE FROM users"],
+)
+def test_app_cannot_read_or_change_users(app_conn: SyncConnection, statement: str) -> None:
     with pytest.raises(psycopg.errors.InsufficientPrivilege, match="permission denied"):
-        app_conn.execute("SELECT id FROM users")
+        app_conn.execute(statement.encode())
+
+
+def test_sign_up_can_fill_only_its_own_columns(app_conn: SyncConnection) -> None:
+    with pytest.raises(psycopg.errors.InsufficientPrivilege, match="permission denied"):
+        app_conn.execute(
+            "INSERT INTO users (id, email, password_hash, created_at)"
+            " VALUES (gen_random_uuid(), 'early@example.com', 'x', '2000-01-01')"
+        )
 
 
 @pytest.mark.parametrize(

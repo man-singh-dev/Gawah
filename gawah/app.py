@@ -8,7 +8,8 @@ from contextlib import asynccontextmanager
 import psycopg
 from fastapi import FastAPI
 
-from gawah import db, errors
+from gawah import db, errors, security
+from gawah.features import account
 
 log = logging.getLogger("gawah")
 
@@ -32,6 +33,7 @@ def create_app(connection_details: str | None = None) -> FastAPI:
     # No public API docs: this turns off /docs, /redoc and /openapi.json.
     app = FastAPI(lifespan=lifespan, docs_url=None, redoc_url=None, openapi_url=None)
     errors.install(app)
+    app.include_router(account.routes(pool, security.Passwords()))
 
     @app.get("/health")
     async def health() -> dict[str, str]:
@@ -40,13 +42,7 @@ def create_app(connection_details: str | None = None) -> FastAPI:
                 await conn.execute("SELECT 1")
         except (psycopg.OperationalError, TimeoutError) as error:
             log.warning("health check failed: %s", type(error).__name__)
-            raise errors.ApiError(
-                503,
-                "DATABASE_UNAVAILABLE",
-                "The service is temporarily unavailable.",
-                retryable=True,
-                retry_after=5,
-            ) from None
+            raise errors.database_unavailable() from None
         return {"status": "ok"}
 
     return app

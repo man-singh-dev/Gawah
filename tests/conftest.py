@@ -1,15 +1,18 @@
 """Shared test setup: a fresh database per run, and two owners, Asha and Bilal."""
 
-from collections.abc import Iterator
+from collections.abc import AsyncIterator, Iterator
+from contextlib import asynccontextmanager
 from dataclasses import dataclass, field
 from uuid import UUID, uuid4
 
+import httpx
 import psycopg
 import pytest
 from psycopg import sql
 from psycopg.rows import TupleRow
 
 from gawah import db
+from gawah.app import create_app
 
 TEST_DATABASE = "gawah_test"
 
@@ -57,6 +60,16 @@ def app_conn(app_connection_string: str) -> Iterator[SyncConnection]:
         yield conn
 
 
+@asynccontextmanager
+async def running_app(connection_details: str) -> AsyncIterator[httpx.AsyncClient]:
+    app = create_app(connection_details)
+    async with (
+        app.router.lifespan_context(app),
+        httpx.AsyncClient(transport=httpx.ASGITransport(app), base_url="http://test") as client,
+    ):
+        yield client
+
+
 @dataclass(frozen=True)
 class Owner:
     """The IDs of one owner who has a single row in every table."""
@@ -75,7 +88,15 @@ def act_as(conn: SyncConnection, owner: Owner) -> None:
 def create_owner(admin: SyncConnection) -> Owner:
     owner = Owner()
     with admin.transaction():
-        admin.execute("INSERT INTO users (id) VALUES (%s)", (owner.user,))
+        admin.execute(
+            "INSERT INTO users (id, email, password_hash) VALUES (%s, %s, 'not a real hash')",
+            (owner.user, f"{owner.user}@example.com"),
+        )
+        admin.execute(
+            "INSERT INTO sessions (user_id, token_hash, expires_at)"
+            " VALUES (%s, %s, now() + interval '24 hours')",
+            (owner.user, owner.user.bytes),
+        )
         admin.execute("INSERT INTO owner_state (user_id) VALUES (%s)", (owner.user,))
         admin.execute(
             "INSERT INTO devices (user_id, id) VALUES (%s, %s)", (owner.user, owner.device)

@@ -18,8 +18,7 @@ SHARED = "SELECT pg_advisory_xact_lock_shared(hashtextextended(%s, 0))"
 
 
 async def _lock(conn: Connection, name: str, *, alone: bool) -> None:
-    # These locks last until the transaction ends. Without one, PostgreSQL would
-    # release the lock straight away and nobody would notice.
+    # These locks last until the transaction ends. Without one, PostgreSQL would release the lock straight away and nobody would notice.
     if conn.info.transaction_status != TransactionStatus.INTRANS:
         raise RuntimeError("a lock needs an open transaction")
     try:
