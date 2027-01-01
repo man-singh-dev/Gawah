@@ -1,8 +1,11 @@
-"""Database connections and the migration runner."""
+"""Database connections, the owner transaction and the migration runner."""
 
 import hashlib
 import os
+from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
 from pathlib import Path
+from uuid import UUID
 
 import psycopg
 from psycopg import sql
@@ -10,9 +13,11 @@ from psycopg.conninfo import make_conninfo
 from psycopg.rows import TupleRow
 from psycopg_pool import AsyncConnectionPool
 
+from gawah import fence
+
 MIGRATIONS = Path(__file__).resolve().parent.parent / "migrations"
 
-type Connection = psycopg.AsyncConnection[TupleRow]
+type Connection = fence.Connection
 type Pool = AsyncConnectionPool[psycopg.AsyncConnection[TupleRow]]
 
 
@@ -53,6 +58,37 @@ def create_pool(connection_details: str) -> Pool:
         # Swaps out connections that died in a database restart.
         check=AsyncConnectionPool.check_connection,
     )
+
+
+class EraseStarted(Exception):
+    """The owner started an erase after this request was signed in."""
+
+
+async def check_erase_epoch(conn: Connection, expected: int) -> None:
+    cursor = await conn.execute("SELECT erase_epoch FROM owner_state")
+    if await cursor.fetchone() != (expected,):
+        raise EraseStarted
+
+
+@asynccontextmanager
+async def owner_transaction(
+    pool: Pool, owner_id: UUID, erase_epoch: int, *, alone: bool = False, wait_seconds: float = 5
+) -> AsyncIterator[Connection]:
+    """Every read or write of an owner's data happens inside one of these.
+
+    erase_epoch is the value seen when the request was signed in.
+    alone=True keeps out everyone else working on this owner, as an erase needs.
+    """
+    async with pool.connection() as conn, conn.transaction():
+        await conn.execute("SELECT set_config('app.user_id', %s, true)", (str(owner_id),))
+        await conn.execute(
+            "SELECT set_config('lock_timeout', %s, true)", (f"{round(wait_seconds * 1000)}ms",)
+        )
+        # The lock must be its own statement. The read after it then sees what
+        # the previous holder committed while we were waiting.
+        await fence.lock_owner(conn, owner_id, alone=alone)
+        await check_erase_epoch(conn, erase_epoch)
+        yield conn
 
 
 def ensure_app_role(conn: psycopg.Connection[TupleRow], password: str) -> None:

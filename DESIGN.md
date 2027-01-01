@@ -2,7 +2,7 @@
 
 **No memory without a witness.**
 
-Gawah (गवाह, "witness", say *ga-vaah*) is the memory service and web client for Chronis, a wearable that listens with its owner's permission. It remembers what the owner said, answers questions about it, and shows the exact words behind every answer. If the words are erased, the answer goes too.
+Gawah is the memory service and web client for Chronis, a wearable that listens with its owner's permission. It remembers what the owner said, answers questions about it, and shows the exact words behind every answer. If the words are erased, the answer goes too.
 
 | Chronis promises | How Gawah keeps it |
 |---|---|
