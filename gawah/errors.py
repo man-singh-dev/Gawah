@@ -5,6 +5,7 @@ import uuid
 
 import psycopg
 from fastapi import FastAPI, Request
+from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 from starlette.exceptions import HTTPException
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
@@ -91,6 +92,23 @@ async def _api_error(request: Request, error: Exception) -> JSONResponse:
     return error_response(error, request.state.request_id)
 
 
+async def _invalid_request(request: Request, error: Exception) -> JSONResponse:
+    """FastAPI's own reply repeats the input, such as a password. This one only names our fields."""
+    assert isinstance(error, RequestValidationError)
+    fields: set[str] = set()
+    message = "The request body is missing or is not valid JSON."
+    for problem in error.errors():
+        if problem["type"] == "extra_forbidden":
+            # The sender chose this name, so it could be private text too.
+            fields.add("an unknown field")
+        elif problem["type"] != "json_invalid" and len(problem["loc"]) > 1:
+            # The first part only says "body".
+            fields.add(".".join(str(part) for part in problem["loc"][1:]))
+    if fields:
+        message = f"Check these fields: {', '.join(sorted(fields))}."
+    return error_response(ApiError(422, "INVALID_REQUEST", message), request.state.request_id)
+
+
 async def _database_error(request: Request, error: Exception) -> JSONResponse:
     # Only the type. The message can contain row values.
     log.warning("database problem: %s", type(error).__name__)
@@ -107,6 +125,7 @@ async def _http_error(request: Request, error: Exception) -> JSONResponse:
 def install(app: FastAPI) -> None:
     app.add_exception_handler(ApiError, _api_error)
     app.add_exception_handler(HTTPException, _http_error)
+    app.add_exception_handler(RequestValidationError, _invalid_request)
     # Connection lost, no free connection or a lock wait that took too long.
     app.add_exception_handler(psycopg.OperationalError, _database_error)
     app.add_middleware(ErrorBoundary)

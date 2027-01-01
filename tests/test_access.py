@@ -2,14 +2,19 @@
 
 import asyncio
 import hashlib
+import json
 from datetime import UTC, datetime, timedelta
 from uuid import uuid4
 
+import argon2
+import httpx
 import psycopg
 import pytest
+from fastapi.routing import iter_route_contexts
 
+from gawah.app import create_app
 from gawah.errors import ApiError
-from gawah.security import Passwords
+from gawah.security import AttemptLimit, Passwords
 from tests.conftest import OWNER_TABLES, Owner, SyncConnection, act_as, running_app
 
 PASSWORD = "correct horse battery"
@@ -17,6 +22,13 @@ PASSWORD = "correct horse battery"
 
 def new_email() -> str:
     return f"{uuid4()}@example.com"
+
+
+async def sign_up(client: httpx.AsyncClient, email: str) -> dict[str, str]:
+    """Creates an account and returns the header that signs its requests in."""
+    reply = await client.post("/v1/signup", json={"email": email, "password": PASSWORD})
+    assert reply.status_code == 201
+    return {"Authorization": f"Bearer {reply.json()['token']}"}
 
 
 def count_accounts(admin: SyncConnection, email: str) -> tuple[int, int]:
@@ -28,6 +40,111 @@ def count_accounts(admin: SyncConnection, email: str) -> tuple[int, int]:
     ).fetchone()
     assert row is not None
     return row[0], row[1]
+
+
+# Every endpoint must be in one of these. test_tenant_isolation fails if a new one is missing.
+OPEN_ENDPOINTS = {("GET", "/health"), ("POST", "/v1/signup"), ("POST", "/v1/login")}
+OWNER_ENDPOINTS = {("POST", "/v1/logout")}
+
+
+async def test_tenant_isolation(app_connection_string: str, admin: SyncConnection) -> None:
+    endpoints = {
+        (method, route.path)
+        for route in iter_route_contexts(create_app(app_connection_string).routes)
+        for method in route.methods or ()
+    }
+    assert endpoints == OPEN_ENDPOINTS | OWNER_ENDPOINTS
+
+    asha_email, bilal_email = new_email(), new_email()
+    async with running_app(app_connection_string) as client:
+        asha = await sign_up(client, asha_email)
+        bilal = await sign_up(client, bilal_email)
+        for method, path in OWNER_ENDPOINTS:
+            for headers in ({}, {"Authorization": "Bearer wrong"}, {"Authorization": PASSWORD}):
+                reply = await client.request(method, path, headers=headers)
+                assert (reply.status_code, reply.json()["code"]) == (401, "NOT_SIGNED_IN")
+
+        # Bilal's logout ends Bilal's session at once, and only that one.
+        assert (await client.post("/v1/logout", headers=bilal)).status_code == 204
+        assert (await client.post("/v1/logout", headers=bilal)).status_code == 401
+        assert (await client.post("/v1/logout", headers=asha)).status_code == 204
+
+        # A token stops working when its 24 hours are over.
+        asha = await sign_up(client, late_email := new_email())
+        admin.execute(
+            "UPDATE sessions SET expires_at = now() FROM users WHERE id = user_id AND email = %s",
+            (late_email,),
+        )
+        assert (await client.post("/v1/logout", headers=asha)).status_code == 401
+
+
+async def test_failed_logins_look_the_same(
+    app_connection_string: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    hashes_checked: list[str] = []
+    real_verify = argon2.PasswordHasher.verify
+
+    def remember_and_verify(
+        self: argon2.PasswordHasher, password_hash: str, password: str
+    ) -> bool:
+        hashes_checked.append(password_hash)
+        return real_verify(self, password_hash, password)
+
+    monkeypatch.setattr(argon2.PasswordHasher, "verify", remember_and_verify)
+    email = new_email()
+    async with running_app(app_connection_string) as client:
+        await sign_up(client, email)
+        wrong_password = await client.post("/v1/login", json={"email": email, "password": "wrong"})
+        unknown_email = await client.post(
+            "/v1/login", json={"email": new_email(), "password": PASSWORD}
+        )
+        right = await client.post("/v1/login", json={"email": email.upper(), "password": PASSWORD})
+    assert right.status_code == 200
+    assert wrong_password.status_code == unknown_email.status_code == 401
+    replies = [wrong_password.json(), unknown_email.json()]
+    for reply in replies:
+        del reply["requestId"]
+    assert replies[0] == replies[1]
+    # We compare the work done, not the time, because timing differs between runs.
+    work = [password_hash.rsplit("$", 2)[0] for password_hash in hashes_checked]
+    assert work == ["$argon2id$v=19$m=65536,t=3,p=4"] * 3
+
+
+@pytest.mark.parametrize(("same_email", "allowed"), [(True, 10), (False, 50)])
+async def test_login_limit(
+    app_connection_string: str, monkeypatch: pytest.MonkeyPatch, same_email: bool, allowed: int
+) -> None:
+    """All guesses arrive together, so counting after the password check would let them through."""
+    all_sent = asyncio.Event()
+
+    async def wrong_once_all_are_sent(*_: object) -> bool:
+        await all_sent.wait()
+        return False
+
+    monkeypatch.setattr(Passwords, "matches", wrong_once_all_are_sent)
+    email = new_email()
+    async with asyncio.timeout(20), running_app(app_connection_string) as client:
+
+        async def guess() -> httpx.Response:
+            body = {"email": email if same_email else new_email(), "password": "wrong"}
+            reply = await client.post("/v1/login", json=body)
+            # Only a refused guess gets here before the others are let go.
+            all_sent.set()
+            return reply
+
+        replies = await asyncio.gather(*(guess() for _ in range(allowed + 5)))
+    statuses = [reply.status_code for reply in replies]
+    assert (statuses.count(401), statuses.count(429)) == (allowed, 5)
+    refused = next(reply for reply in replies if reply.status_code == 429)
+    assert 0 < int(refused.headers["Retry-After"]) <= 15 * 60
+
+    # The limit ends after 15 minutes.
+    now = datetime.now(UTC)
+    limit = AttemptLimit(most=1)
+    limit.count(email, now)
+    with pytest.raises(ApiError, match="TOO_MANY_ATTEMPTS"):
+        limit.count(email, now + timedelta(minutes=14))
+    limit.count(email, now + timedelta(minutes=15))
 
 
 def test_row_security_is_forced_on_every_owner_table(admin: SyncConnection) -> None:
@@ -155,17 +272,21 @@ async def test_failed_sign_up_leaves_no_user(
         {"password": "7 chars"},
         {"password": "x" * 129},
         {"password": 12345678},
-        {"userId": "someone-else"},
+        {"password": "CANARY broken \ud800 letter"},
+        {"userId": "CANARY", "CANARY name": "x"},
     ],
-    ids=["no-at", "nul", "long-email", "short", "long-password", "number", "extra-field"],
+    ids=["no-at", "nul", "long-email", "short", "long-password", "number", "surrogate", "extra"],
 )
 async def test_bad_sign_up_is_refused(
     app_connection_string: str, change: dict[str, object]
 ) -> None:
     body = {"email": new_email(), "password": PASSWORD} | change
     async with running_app(app_connection_string) as client:
-        reply = await client.post("/v1/signup", json=body)
-    assert reply.status_code == 422
+        # json.dumps, because httpx cannot send a broken surrogate itself.
+        reply = await client.post("/v1/signup", content=json.dumps(body))
+    assert (reply.status_code, reply.json()["code"]) == (422, "INVALID_REQUEST")
+    # An unknown field's name is also text the sender typed.
+    assert "CANARY" not in reply.text
 
 
 async def test_hashing_does_not_freeze_the_app() -> None:

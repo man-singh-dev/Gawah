@@ -14,6 +14,7 @@ from psycopg.rows import TupleRow
 from psycopg_pool import AsyncConnectionPool
 
 from gawah import fence
+from gawah.errors import ApiError
 
 MIGRATIONS = Path(__file__).resolve().parent.parent / "migrations"
 
@@ -60,8 +61,13 @@ def create_pool(connection_details: str) -> Pool:
     )
 
 
-class EraseStarted(Exception):
+class EraseStarted(ApiError):
     """The owner started an erase after this request was signed in."""
+
+    def __init__(self) -> None:
+        super().__init__(
+            409, "ERASE_IN_PROGRESS", "Your data is being erased. Try again soon.", retryable=True
+        )
 
 
 async def check_erase_epoch(conn: Connection, expected: int) -> None:

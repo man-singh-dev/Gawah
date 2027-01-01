@@ -158,7 +158,7 @@ Retries use exponential backoff with full jitter, from 1 second up to 5 minutes,
 
 ### Accounts
 
-- **Passwords:** Argon2id.
+- **Passwords:** Argon2id, 8 to 128 characters. Emails are trimmed and lower-cased, so capitals never make a second account.
 - **Tokens:** random 256-bit opaque tokens, stored only as SHA-256, valid for 24 hours. We did not use JWTs because a JWT stays valid until it expires, while logout must work immediately. A JWT would save one lookup, but every request visits the database anyway.
 - **In the browser:** the token is in `sessionStorage`. A script injection could read it, so the page has a strict content security policy and renders all user text with `textContent`.
 - **Login errors** do not reveal whether an account exists. Someone else's item returns `404`, the same as a missing one.
@@ -357,7 +357,7 @@ The page also acts as the demo wearable and signs requests with the browser's We
 - **PostgreSQL's own log leaks too.** In the prototype, a failed insert wrote the full transcript text to the server log. The fix is `log_error_verbosity = terse`, `log_min_error_statement = panic` and `log_parameter_max_length_on_error = 0`.
 - Only the health endpoint is exposed. FastAPI's `/docs`, `/redoc` and `/openapi.json` are turned off outside development.
 - The demo uses HTTP on localhost. Anything else needs TLS.
-- Login is rate-limited by account and address.
+- Login is rate-limited per 15 minutes: 10 attempts per email and 50 per address. Sign-ups count towards the address limit. Someone can use this to lock an owner out of login for up to 15 minutes.
 - **Bystanders:** the owner's words may still mention other people. Gawah stores no voiceprint, speaker label or profile, but it cannot remove a name the owner said.
 - **Backups:** the demo keeps none. In production, erased rows remain in backups until those expire, so retention must be short and erases must be replayed after any restore.
 - **Downloaded exports** are outside our control.
@@ -405,6 +405,8 @@ Five files, about 30 tests when finished. Similar cases share one parametrised t
 - [x] `test_sign_up_stores_only_hashes`: no password or token is stored
 - [x] `test_two_sign_ups_with_one_email`: two at once create one account
 - [x] `test_failed_sign_up_leaves_no_user`: a sign-up is saved completely or not at all
+- [x] `test_failed_logins_look_the_same`: a wrong password and an unknown email get the same reply and the same slow check
+- [x] `test_login_limit`: guesses sent together are counted before any password is checked
 - [x] `test_bad_sign_up_is_refused`: wrong types, sizes and unknown fields
 - [x] `test_hashing_does_not_freeze_the_app`: hashing runs in a thread, a few at a time
 
