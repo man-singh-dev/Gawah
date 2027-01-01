@@ -1,6 +1,7 @@
 """One test for each loophole in LOOPHOLES.md."""
 
 import json
+import random
 from datetime import UTC, datetime, timedelta
 
 import pytest
@@ -133,6 +134,11 @@ async def test_hostile_input(app_connection_string: str, admin: SyncConnection) 
             result.get("code", result["status"]) for result in reply.json()["results"]
         ]
         assert outcomes == [expected for _, expected in cases]
+
+        # 8,100 bytes, so under the limit. Random, because PostgreSQL can shrink repeated letters.
+        chinese = "".join(chr(random.randint(0x4E00, 0x9FFF)) for _ in range(2700))
+        reply = await device.upload(make_event("chinese", text=chinese))
+        assert reply.status_code == 200, f"valid text was refused: {reply.text}"
 
         for body, expected_status in bodies:
             content = body.encode()

@@ -19,6 +19,7 @@ from gawah.features.device import (
     switch_version_header,
 )
 from gawah.rules.event import Event, check_event, valid_event_id
+from gawah.rules.text import split_sentences
 
 MOST_BATCH_BYTES = 2 * 1024 * 1024
 MOST_EVENTS = 200
@@ -30,8 +31,7 @@ def _any_string(value: object) -> str:
     return value
 
 
-# Pydantic's own str refuses broken Unicode, which would fail the whole batch.
-# We want to refuse only that event.
+# Pydantic's own str refuses broken Unicode, which would fail the whole batch We want to refuse only that event.
 type AnyString = Annotated[str, PlainValidator(_any_string)]
 
 
@@ -86,6 +86,24 @@ async def _captured_while_off(
     return {events[place - 1] for (place,) in await rows.fetchall()}
 
 
+async def _save_phrases(conn: db.Connection, user_id: UUID, texts: dict[int, str]) -> None:
+    phrases = [
+        (event_pk, place, sentence.normalised)
+        for event_pk, text in sorted(texts.items())
+        for place, sentence in enumerate(split_sentences(text))
+    ]
+    await conn.execute(
+        "INSERT INTO event_phrases (user_id, event_pk, place, normalised)"
+        " SELECT %s::uuid, sent.* FROM unnest(%s::bigint[], %s::int[], %s::text[]) AS sent",
+        (
+            user_id,
+            [event_pk for event_pk, _, _ in phrases],
+            [place for _, place, _ in phrases],
+            [normalised for _, _, normalised in phrases],
+        ),
+    )
+
+
 async def _insert_events(
     conn: db.Connection, signed: SignedRequest, events: list[Event]
 ) -> set[str]:
@@ -113,6 +131,9 @@ async def _insert_events(
     await conn.execute(
         "INSERT INTO derive_tasks (user_id, event_pk) SELECT %s::uuid, unnest(%s::bigint[])",
         (signed.user_id, sorted(stored.values())),
+    )
+    await _save_phrases(
+        conn, signed.user_id, {stored[e.event_id]: e.text for e in events if e.event_id in stored}
     )
     return set(stored)
 

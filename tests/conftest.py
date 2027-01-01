@@ -29,6 +29,7 @@ OWNER_TABLES = [
     "events",
     "event_conflicts",
     "derive_tasks",
+    "event_phrases",
     "memories",
     "memory_sources",
     "answers",
@@ -217,6 +218,11 @@ def create_owner(admin: SyncConnection) -> Owner:
         )
         admin.execute(
             "INSERT INTO derive_tasks (user_id, event_pk) VALUES (%s, %s)", (owner.user, event_pk)
+        )
+        admin.execute(
+            "INSERT INTO event_phrases (user_id, event_pk, place, normalised)"
+            " VALUES (%s, %s, 0, 'i decided to take the job')",
+            (owner.user, event_pk),
         )
         admin.execute(
             "INSERT INTO memories (user_id, id, kind) VALUES (%s, %s, 'DECISION')",
