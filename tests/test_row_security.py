@@ -1,5 +1,6 @@
 """Loophole 1: forgetting the user filter must not show someone else's rows."""
 
+import psycopg
 import pytest
 from psycopg import sql
 
@@ -44,3 +45,24 @@ def test_rls_blocks_unfiltered_query(
 
     # The user setting ended with the transaction, so the connection is nobody again.
     assert app_conn.execute(query_without_filter).fetchall() == []
+
+
+def test_row_security_is_forced_on_every_owner_table(admin: SyncConnection) -> None:
+    rows = admin.execute(
+        "SELECT relname FROM pg_class WHERE relnamespace = 'public'::regnamespace"
+        " AND relrowsecurity AND relforcerowsecurity"
+    )
+    assert {row[0] for row in rows} == set(OWNER_TABLES)
+
+
+def test_cannot_save_an_event_for_another_owner(
+    app_conn: SyncConnection, asha: Owner, bilal: Owner
+) -> None:
+    with pytest.raises(psycopg.errors.InsufficientPrivilege, match="row-level security"):
+        with app_conn.transaction():
+            act_as(app_conn, bilal)
+            app_conn.execute(
+                "INSERT INTO events (user_id, captured_at, utc_offset_minutes, sequence, device_id,"
+                " event_id, fingerprint, payload) VALUES (%s, now(), 330, 2, %s, 'e-2', %s, 'x')",
+                (asha.user, asha.device, b"fingerprint"),
+            )

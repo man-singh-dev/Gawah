@@ -394,13 +394,13 @@ Kafka comes after that, if at all, with retention shorter than our erase promise
 - [ ] `test_stale_on_is_ignored`: an old "on" cannot undo an "off"
 - [ ] `test_late_event`: every arrival order gives identical memories
 - [ ] `test_conflict_keeps_first`: a changed payload does not alter the original
-- [ ] `test_witness_required`: a memory with no source cannot be committed
+- [x] `test_witness_required`: a memory with no source cannot be committed
 - [ ] `test_erased_event_stops_citation`: memory, citation and old export all go
 - [ ] `test_erased_event_stays_erased`: a resend does not restore it
 - [ ] `test_export_cutoff`: an event sent after the start is absent, even if the worker runs later
 - [ ] `test_shared_entity`: erasing Asha keeps Bilal's Ravi, and no response differs because of Bilal
 - [ ] `test_entity_cleanup_race`: one owner erases while another links
-- [ ] `test_rls_blocks_unfiltered_query`: a query with no user filter returns nothing from others, for every owner table and the audit
+- [x] `test_rls_blocks_unfiltered_query`: a query with no user filter returns nothing from others, for every owner table and the audit
 - [ ] `test_tenant_isolation`: every endpoint, tried with the wrong user
 - [ ] `test_audit_is_content_free`: a unique word appears nowhere after erase
 - [ ] `test_register_during_erase`: a registration in progress leaves no device behind
