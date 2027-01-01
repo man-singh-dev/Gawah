@@ -16,6 +16,19 @@ from gawah.app import create_app
 
 TEST_DATABASE = "gawah_test"
 
+OWNER_TABLES = [
+    "sessions",
+    "owner_state",
+    "devices",
+    "events",
+    "memories",
+    "memory_sources",
+    "answers",
+    "answer_citations",
+    "entity_links",
+    "erase_audit",
+]
+
 type SyncConnection = psycopg.Connection[TupleRow]
 
 

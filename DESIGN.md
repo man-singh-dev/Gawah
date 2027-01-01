@@ -386,32 +386,64 @@ Kafka comes after that, if at all, with retention shorter than our erase promise
 
 ## 11. Tests that prove it
 
+Five files, about 30 tests when finished. Similar cases share one parametrised test. `conftest.py` holds the shared setup.
+
+**`test_loopholes.py`**: one test for each loophole in LOOPHOLES.md
+
+- [x] `test_rls_blocks_unfiltered_query`: a query with no user filter returns nothing from others, for every owner table and the audit
+- [ ] `test_old_buffer_after_erase`: a newly registered device cannot upload pre-erase events
+- [ ] `test_hostile_input`: every row of the input table in section 14
+- [ ] `test_log_canary`: a unique word, token and secret appear in no error reply, app log or PostgreSQL log
+- [ ] `test_audit_tamper`: edit, middle delete and tail delete are all reported
+- [ ] `test_same_erase_twice`: 8 copies of one request write one audit entry
+
+**`test_access.py`**
+
+- [ ] `test_tenant_isolation`: every endpoint, tried with the wrong user
+- [x] `test_row_security_is_forced_on_every_owner_table`: a new owner table cannot be forgotten
+- [x] `test_app_role_is_refused`: the app cannot read users, or change the audit or evidence
+- [x] `test_sign_up_stores_only_hashes`: no password or token is stored
+- [x] `test_two_sign_ups_with_one_email`: two at once create one account
+- [x] `test_failed_sign_up_leaves_no_user`: a sign-up is saved completely or not at all
+- [x] `test_bad_sign_up_is_refused`: wrong types, sizes and unknown fields
+- [x] `test_hashing_does_not_freeze_the_app`: hashing runs in a thread, a few at a time
+
+**`test_ingestion.py`**
+
 - [ ] `test_identical_batches_race`: 20 identical batches at once store one copy
-- [ ] `test_erase_beats_in_flight_upload`: an upload paused before commit is refused
+- [ ] `test_conflict_keeps_first`: a changed payload does not alter the original
+- [ ] `test_switch_off_beats_upload`: nothing is stored after "off" is confirmed
+- [ ] `test_replay`: captured batch and switch requests, replayed now, after 5 minutes, after "off" and after erase. Includes an old "on" after an "off", and resending an erased event
+- [ ] `test_forged_body`: a captured signature fails on a changed body, path or device
+- [x] `test_health_when_database_is_down`: a clear `503`, never a false success
+
+**`test_memory.py`**
+
+- [x] `test_witness_required`: a memory with no source cannot be committed
+- [ ] `test_late_event`: every arrival order gives identical memories
+- [ ] `test_last_tuesday`: every row of the time table, plus midnight and offset edges
+
+**`test_erase_export.py`**
+
+- [ ] `test_erase_beats_in_flight_upload`: an upload or device registration paused before commit is refused
 - [ ] `test_erase_storm`: uploads and an erase together leave zero rows
 - [ ] `test_erase_survives_crash`: killed between the two steps, the worker finishes
-- [ ] `test_switch_off_beats_upload`: nothing is stored after "off" is confirmed
-- [ ] `test_stale_on_is_ignored`: an old "on" cannot undo an "off"
-- [ ] `test_late_event`: every arrival order gives identical memories
-- [ ] `test_conflict_keeps_first`: a changed payload does not alter the original
-- [x] `test_witness_required`: a memory with no source cannot be committed
 - [ ] `test_erased_event_stops_citation`: memory, citation and old export all go
-- [ ] `test_erased_event_stays_erased`: a resend does not restore it
 - [ ] `test_export_cutoff`: an event sent after the start is absent, even if the worker runs later
-- [ ] `test_shared_entity`: erasing Asha keeps Bilal's Ravi, and no response differs because of Bilal
-- [ ] `test_entity_cleanup_race`: one owner erases while another links
-- [x] `test_rls_blocks_unfiltered_query`: a query with no user filter returns nothing from others, for every owner table and the audit
-- [ ] `test_tenant_isolation`: every endpoint, tried with the wrong user
+- [ ] `test_shared_entity`: erasing Asha keeps Bilal's Ravi, no response differs because of Bilal, and one owner can erase while another links
 - [ ] `test_audit_is_content_free`: a unique word appears nowhere after erase
-- [ ] `test_register_during_erase`: a registration in progress leaves no device behind
-- [ ] `test_old_buffer_after_erase`: a newly registered device cannot upload pre-erase events
-- [ ] `test_replay`: captured batch and switch requests, replayed now, after 5 minutes, after "off" and after erase
-- [ ] `test_forged_body`: a captured signature fails on a changed body, path or device
-- [ ] `test_same_erase_twice`: 8 copies of one request write one audit entry
-- [ ] `test_audit_tamper`: edit, middle delete and tail delete are all reported
-- [ ] `test_log_canary`: a unique word, token and secret appear in no app or PostgreSQL log
-- [ ] `test_hostile_input`: every row of the input table in section 14
-- [ ] `test_last_tuesday`: every row of the time table, plus midnight and offset edges
+
+These smaller tests guard the same promises until the endpoints exist. Each one goes when the test beside it passes:
+
+| Test now | Replaced by |
+|---|---|
+| `test_postgres_log_settings` | `test_log_canary` |
+| `test_cannot_save_an_event_for_another_owner` | `test_tenant_isolation` |
+| `test_local_date_uses_the_event_offset` | `test_last_tuesday` |
+| `test_upload_notices_an_erase_it_waited_for` | `test_erase_beats_in_flight_upload` |
+| `test_owner_lock` | `test_erase_storm` |
+| `test_inner_locks_make_others_wait` | `test_switch_off_beats_upload`, `test_late_event`, `test_audit_tamper` |
+| `test_export_sequence_has_cache_one` | `test_export_cutoff` |
 
 ## 12. The four required decisions
 
