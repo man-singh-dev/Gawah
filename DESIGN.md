@@ -406,7 +406,7 @@ A small set on purpose: one test for each loophole or decision in README.md, plu
 - [x] `test_hostile_input`: every row of the input table in section 14
 - [ ] `test_log_canary`: a unique word, token and secret appear in no error reply, app log or PostgreSQL log
 - [ ] `test_audit_tamper`: edit, middle delete and tail delete are all reported
-- [ ] `test_same_erase_twice`: 8 copies of one request write one audit entry
+- [x] `test_same_erase_twice`: 8 copies of one request write one audit entry
 
 **`test_access.py`**
 

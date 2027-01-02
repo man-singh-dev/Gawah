@@ -113,6 +113,14 @@ async def finish_erase(
     async with db.erase_transaction(
         pool, owner_id, alone=True, wait_seconds=ERASE_WAIT_SECONDS
     ) as conn:
+        # Ask again now that we have the lock. Another copy of this request may have
+        # finished while we waited, and the lock alone would let us run it a second time.
+        unfinished = await conn.execute(
+            "SELECT 1 FROM erase_requests WHERE request_id = %s AND finished_at IS NULL",
+            (request_id,),
+        )
+        if await unfinished.fetchone() is None:
+            return
         counts = await _count_rows(conn)
         entities = await (
             await conn.execute("SELECT DISTINCT entity_id FROM entity_links")
