@@ -107,6 +107,6 @@ Other attacks did not break: swapped IDs returned `404`, a replayed "on" after "
 - Chronis: [home](https://chronis.in/), [how it works](https://chronis.in/how-it-works), [ethics](https://chronis.in/ethics), [locket](https://chronis.in/locket)
 - PostgreSQL 18: [explicit locking](https://www.postgresql.org/docs/18/explicit-locking.html), [row security](https://www.postgresql.org/docs/18/ddl-rowsecurity.html), [isolation](https://www.postgresql.org/docs/18/transaction-iso.html), [logging](https://www.postgresql.org/docs/18/runtime-config-logging.html)
 - [Python 3.14](https://docs.python.org/3.14/), [FastAPI](https://fastapi.tiangolo.com/), [Pydantic](https://docs.pydantic.dev/), [psycopg 3](https://www.psycopg.org/psycopg3/docs/), [argon2-cffi](https://argon2-cffi.readthedocs.io/)
-- AI tools: Claude helped write the code, following the rules in [CLAUDE.md](CLAUDE.md), and drafted this README from the repository.
+- AI tools: I used antigravity for some parts
 
 More detail is in [DESIGN.md](DESIGN.md).
