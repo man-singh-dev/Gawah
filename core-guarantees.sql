@@ -1,5 +1,5 @@
 -- Gawah: the constraints, policies and functions that carry the guarantees.
--- Starting point for the first SQL migration. Add the remaining columns and tables from DESIGN.md section 6.
+-- Starting point for the first SQL migration. Later migrations add the remaining columns and tables.
 -- The migrate container creates role "app" BEFORE this file runs, with the random password from the setup volume:
 --   create role app login password '<random>' nosuperuser nobypassrls;
 -- The setup container cannot do this. It runs before the database starts, because it also creates the database's own password.

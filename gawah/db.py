@@ -41,7 +41,8 @@ def connection_string(role: str, password: str, database: str = "gawah") -> str:
 
 
 async def _use_read_committed(conn: Connection) -> None:
-    # We rely on this level (DESIGN.md section 3), so do not leave it to the server default.
+    # After waiting for a lock, the next read must see fresh data. Only this level does that,
+    # so do not leave it to the server default.
     await conn.set_isolation_level(psycopg.IsolationLevel.READ_COMMITTED)
 
 

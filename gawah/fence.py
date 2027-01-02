@@ -1,4 +1,6 @@
-"""The owner fence from DESIGN.md section 3. No other Python file takes advisory locks.
+"""The owner fence: uploads share an owner's lock, an erase takes it alone.
+
+No other Python file takes advisory locks.
 
 Always lock in this order: owner, device, derive, entities, audit.
 """

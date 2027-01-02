@@ -147,7 +147,7 @@ def make_event(event_id: str, **changes: object) -> dict[str, object]:
 
 @dataclass
 class Wearable:
-    """A registered device. It signs requests itself, following DESIGN.md and not our own code."""
+    """A registered device. It signs requests itself and does not use our own signing code."""
 
     client: httpx.AsyncClient
     owner: dict[str, str]

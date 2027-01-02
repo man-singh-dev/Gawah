@@ -1,4 +1,4 @@
-"""One test for each loophole in LOOPHOLES.md."""
+"""One test for each of loopholes 1 to 6 in README.md."""
 
 import asyncio
 import json
@@ -79,7 +79,7 @@ async def test_log_canary(app_connection_string: str, admin: SyncConnection) -> 
 
 
 async def test_hostile_input(app_connection_string: str, admin: SyncConnection) -> None:
-    """Loophole 3, and every row of the input table in DESIGN.md section 14."""
+    """Loophole 3, and other unusual input that we accept or refuse."""
     now = datetime.now(UTC)
     sql_text = "'); DROP TABLE events; -- %s {x} <script>"
     cases: list[tuple[dict[str, object], str]] = [

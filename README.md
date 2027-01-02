@@ -39,6 +39,13 @@ It is one Python application (FastAPI) and one PostgreSQL 18 database, because a
 
 When something fails, the device is the retry queue. An event is acknowledged only after commit, so after a lost reply or a crashed app the device simply sends it again. If the database is down, the API answers `503` and acknowledges nothing. If the worker dies, its task is still stored: a derivation runs again, an export is taken over after a 60-second lease, and an interrupted erase is finished. Under heavy load, separate limits for each kind of work return `429` or `503`, so uploads cannot block erase or login. Losing the disk loses the data: this demo has no replica or backup.
 
+### Why these tools
+
+- **PostgreSQL:** row-level security, foreign keys and locks keep the promises even if the Python code has a bug. MongoDB has no foreign keys, and MySQL has no built-in row-level security.
+- **Python and FastAPI:** short, readable code. Java is faster, but needs more of it.
+- **Plain SQL, no ORM:** the order of locks matters, so it must be visible.
+- **Plain HTML and JavaScript:** one page needs no framework or build step.
+
 ## Design decisions
 
 ### Ordering and duplicates
@@ -109,4 +116,4 @@ Other attacks did not break: swapped IDs returned `404`, a replayed "on" after "
 - [Python 3.14](https://docs.python.org/3.14/), [FastAPI](https://fastapi.tiangolo.com/), [Pydantic](https://docs.pydantic.dev/), [psycopg 3](https://www.psycopg.org/psycopg3/docs/), [argon2-cffi](https://argon2-cffi.readthedocs.io/)
 - AI tools: I used antigravity for some parts
 
-More detail is in [DESIGN.md](DESIGN.md).
+The decision I got wrong at first is in [DECISION.md](DECISION.md).
