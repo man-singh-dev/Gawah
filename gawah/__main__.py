@@ -16,9 +16,14 @@ def verify_audit() -> None:
     connection_details = db.connection_string("postgres", db.read_secret("postgres_password"))
     with psycopg.connect(connection_details) as conn:
         problem = audit.find_tampering(conn, db.read_secret("audit_key"))
+        count = conn.execute("SELECT count(*) FROM erase_audit").fetchone()
     if problem:
         sys.exit(f"verify-audit: PROBLEM, {problem}")
-    print("verify-audit: ok")
+    entries, codes = count[0] if count else 0, len(audit.read_codes())
+    print(f"verify-audit: ok, {entries} entries")
+    if codes < entries:
+        # A crash right after an erase can cause this. So can somebody who empties the file.
+        print(f"verify-audit: NOTE, only {codes} of them have a code outside the database")
 
 
 def main() -> None:
@@ -28,6 +33,7 @@ def main() -> None:
     match sys.argv[1:]:
         case ["setup"]:
             setup.create_secrets(db.secrets_folder())
+            setup.give_to_app(audit.CODES_FILE.parent)
             print("setup: secrets are ready")
         case ["migrate"]:
             print("migrate: applied", ", ".join(db.migrate()) or "nothing new")

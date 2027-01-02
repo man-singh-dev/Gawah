@@ -40,6 +40,7 @@ services:
     network_mode: none
     volumes:
       - secrets:/run/gawah
+      - audit-codes:/var/lib/gawah
 
   db:
     <<: *postgres
@@ -69,6 +70,7 @@ services:
       - "127.0.0.1:8080:8080"
     volumes:
       - secrets:/run/gawah:ro
+      - audit-codes:/var/lib/gawah
     depends_on:
       migrate:
         condition: service_completed_successfully
@@ -86,6 +88,7 @@ services:
       GAWAH_DB_HOST: db
     volumes:
       - secrets:/run/gawah:ro
+      - audit-codes:/var/lib/gawah
     depends_on:
       migrate:
         condition: service_completed_successfully
@@ -101,6 +104,7 @@ services:
       GAWAH_DB_HOST: db
     volumes:
       - secrets:/run/gawah:ro
+      - audit-codes:/var/lib/gawah:ro
     depends_on:
       migrate:
         condition: service_completed_successfully
@@ -129,6 +133,8 @@ services:
       - ./migrations:/app/migrations:ro
       - ./tests:/app/tests:ro
       - ./web:/app/web:ro
+    tmpfs:
+      - /var/lib/gawah
     depends_on:
       db-test:
         condition: service_healthy
@@ -136,3 +142,5 @@ services:
 volumes:
   secrets:
   pgdata:
+  # Not in the database, so deleting audit entries there leaves a trace here.
+  audit-codes:

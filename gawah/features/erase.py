@@ -78,7 +78,8 @@ async def erase_event(
         ).fetchone()
         assert kept is not None
         counts = audit.Counts(events=1, memories=len(affected) - kept[0])
-        await audit.add_entry(conn, audit_key, owner.user_id, counts, now)
+        entry = await audit.add_entry(conn, audit_key, owner.user_id, counts, now)
+    await audit.write_code(entry)
 
 
 async def request_erase(pool: db.Pool, owner_id: UUID, request_id: UUID, now: datetime) -> None:
@@ -138,11 +139,12 @@ async def finish_erase(
         await conn.execute(
             "UPDATE owner_state SET erased_until = greatest(erased_until, %s)", (now,)
         )
-        mac = await audit.add_entry(conn, audit_key, owner_id, counts, now)
+        entry = await audit.add_entry(conn, audit_key, owner_id, counts, now)
         await conn.execute(
             "UPDATE erase_requests SET finished_at = %s, audit_mac = %s WHERE request_id = %s",
-            (now, mac, request_id),
+            (now, entry.mac, request_id),
         )
+    await audit.write_code(entry)
 
 
 async def erase_status(pool: db.Pool, owner_id: UUID, request_id: UUID) -> dict[str, object]:

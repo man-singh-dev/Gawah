@@ -252,7 +252,7 @@ An upload already running is either refused with `409`, or committed first and i
 
 The account itself remains so the owner can read the receipt. The audit entry holds the user, the time and counts, plus the sequence number and hashes that make tampering visible. The counts are integer columns, so the table has no place to put text.
 
-**Audit chain:** each entry carries an HMAC over its own fields and the previous entry's HMAC. The key is outside the database. The app role can add entries and read only the signed-in owner's. It cannot change or delete any. A chain alone does not reveal that the *newest* entries were deleted, so the latest hash is also written to a file outside the database and shown on the owner's receipt. `docker compose run --rm verify-audit` checks both. It is its own container, because it reads every owner's entries and needs the postgres password, which the app must never have. Owners never see the sequence number, because it would reveal how many erases other people made.
+**Audit chain:** each entry carries an HMAC over its own fields and the previous entry's HMAC. The key is outside the database. The app role can add entries and read only the signed-in owner's. It cannot change or delete any. A chain alone does not reveal that the *newest* entries were deleted, so each hash is also added to a file outside the database, right after the commit, and shown on the owner's receipt. Lines are only added: with just the latest hash, someone could delete an entry and wait for the next erases to replace it. `docker compose run --rm verify-audit` checks both. It is its own container, because it reads every owner's entries and needs the postgres password, which the app must never have. Owners never see the sequence number, because it would reveal how many erases other people made.
 
 **Erasing one event** needs no password, takes the exclusive lock and writes its own audit entry. It removes or recomputes the memories that used it, and their citations, in the same transaction. Finished exports that contain it are deleted and running ones restart. An answer with no citations left reads "The evidence for this answer was erased."
 
@@ -405,7 +405,7 @@ A small set on purpose: one test for each loophole or decision in README.md, plu
 - [x] `test_old_buffer_after_erase`: a newly registered device cannot upload pre-erase events
 - [x] `test_hostile_input`: every row of the input table in section 14
 - [ ] `test_log_canary`: a unique word, token and secret appear in no error reply, app log or PostgreSQL log
-- [ ] `test_audit_tamper`: edit, middle delete and tail delete are all reported
+- [x] `test_audit_tamper`: edit, middle delete and tail delete are all reported
 - [x] `test_same_erase_twice`: 8 copies of one request write one audit entry
 
 **`test_access.py`**

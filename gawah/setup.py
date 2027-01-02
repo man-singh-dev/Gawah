@@ -38,3 +38,9 @@ def create_secrets(folder: Path) -> None:
             pass
         finally:
             temporary_file.unlink()
+
+
+def give_to_app(folder: Path) -> None:
+    """A new volume belongs to root, but the app must write its audit codes there."""
+    folder.mkdir(parents=True, exist_ok=True)
+    os.chown(folder, APP_USER, ROOT)

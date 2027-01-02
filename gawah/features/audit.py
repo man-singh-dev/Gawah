@@ -1,9 +1,13 @@
 """The record of every erase: who, when and how many rows. Never any words."""
 
+import asyncio
 import hashlib
 import hmac
+import logging
+import os
 from dataclasses import astuple, dataclass
 from datetime import UTC, datetime
+from pathlib import Path
 from uuid import UUID
 
 import psycopg
@@ -13,6 +17,10 @@ from psycopg.rows import TupleRow
 from gawah import db, fence
 from gawah.features.account import SignedInOwner, require_owner
 
+log = logging.getLogger("gawah")
+
+# One line per entry, on its own volume outside the database: number and code.
+CODES_FILE = Path(os.environ.get("GAWAH_AUDIT", "/var/lib/gawah")) / "audit-codes"
 # What the very first entry has in place of the entry before it.
 NOTHING_BEFORE = bytes(32)
 
@@ -28,6 +36,12 @@ class Counts:
     links: int = 0
 
 
+@dataclass(frozen=True)
+class Entry:
+    seq: int
+    mac: bytes
+
+
 def entry_mac(
     audit_key: str, seq: int, owner_id: UUID, erased_at: datetime, counts: Counts, prev_mac: bytes
 ) -> bytes:
@@ -39,9 +53,9 @@ def entry_mac(
 
 async def add_entry(
     conn: db.Connection, audit_key: str, owner_id: UUID, counts: Counts, now: datetime
-) -> bytes:
-    """Returns the entry's own HMAC. Call this last: everybody's erases share one chain,
-    so they wait here for each other."""
+) -> Entry:
+    """Call this last in the transaction: everybody's erases share one chain, so they wait
+    here for each other. After the commit, pass the entry to write_code."""
     await fence.lock_audit(conn)
     newest = await (await conn.execute("SELECT * FROM audit_head()")).fetchone()
     last_seq, prev_mac = newest if newest and newest[0] is not None else (0, NOTHING_BEFORE)
@@ -52,12 +66,44 @@ async def add_entry(
         " links, prev_mac, mac) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s)",
         (seq, owner_id, now, *astuple(counts), prev_mac, mac),
     )
-    return mac
+    return Entry(seq, mac)
+
+
+def _append_code(entry: Entry) -> None:
+    with CODES_FILE.open("a", encoding="ascii") as file:
+        file.write(f"{entry.seq} {entry.mac.hex()}\n")
+        file.flush()
+        os.fsync(file.fileno())
+
+
+async def write_code(entry: Entry) -> None:
+    """Call this after the commit. Before it, a crash could leave a code here for an entry
+    that was never saved, and the check would report a deletion that never happened.
+
+    Lines are only added. With just the newest code, somebody could delete an entry and
+    wait until the next erases replace the one line that proves it.
+    """
+    try:
+        await asyncio.to_thread(_append_code, entry)
+    except OSError as error:
+        # The erase itself is done, so the owner must not see a failure.
+        log.error("could not write the audit code: %s", type(error).__name__)
+
+
+def read_codes() -> set[Entry]:
+    """Every line counts. A number can be there twice: when the newest entry is deleted, the
+    next erase gets its number again, and the older line is the proof."""
+    if not CODES_FILE.exists():
+        return set()
+    lines = CODES_FILE.read_text(encoding="ascii").splitlines()
+    return {Entry(int(seq), bytes.fromhex(mac)) for seq, mac in (line.split() for line in lines)}
 
 
 def find_tampering(conn: psycopg.Connection[TupleRow], audit_key: str) -> str | None:
-    """Walks everybody's chain from the first entry. Returns what is wrong, or None."""
+    """Walks everybody's chain from the first entry, then compares it with the codes outside
+    the database. Returns what is wrong, or None."""
     next_seq, prev_mac = 1, NOTHING_BEFORE
+    chain = set()
     rows = conn.execute(
         "SELECT seq, prev_mac, mac, user_id, erased_at, events, memories, devices, answers, links"
         " FROM erase_audit ORDER BY seq"
@@ -68,8 +114,11 @@ def find_tampering(conn: psycopg.Connection[TupleRow], audit_key: str) -> str | 
         expected = entry_mac(audit_key, seq, owner_id, erased_at, Counts(*counts), prev_mac)
         if saved_prev_mac != prev_mac or not hmac.compare_digest(mac, expected):
             return f"entry {seq} was changed"
+        chain.add(Entry(seq, mac))
         next_seq, prev_mac = seq + 1, mac
-    return None
+    # The chain cannot show that its own end is missing or was replaced. The file can.
+    lost = read_codes() - chain
+    return f"entry {min(entry.seq for entry in lost)} is missing or was replaced" if lost else None
 
 
 async def receipts(conn: db.Connection, mac: bytes | None = None) -> list[dict[str, object]]:
