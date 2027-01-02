@@ -88,6 +88,9 @@ I sent `{"password": "CANARY-password"}`, and FastAPI's default validation error
 ### One erase ran eight times (6)
 All eight copies had the same `requestId`. The lock made them wait their turn, and each still ran when its turn came. The fix asks again, after taking the lock, whether the request is unfinished. All eight replies now show the same receipt.
 
+### A new wearable could bypass the off switch (7)
+This one was a real mistake in my first design. I checked each event only against the switch history of the device that sent it, so a newly registered wearable had nothing against it. For words older than the device, the server now checks all the owner's other devices too. The cost is that some genuine backlog is refused. The full story is in [DECISION.md](DECISION.md).
+
 ### Other notes
 Loophole 3 broke because a PostgreSQL index entry has a size limit below my payload limit; the index now holds a SHA-256 hash. The worst part was that the error was marked retryable, so a wearable would have resent it forever. Loophole 5 broke because the remaining chain still links correctly after its end is cut off, so each entry's code is now also written to a file outside the database.
 
