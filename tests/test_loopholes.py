@@ -178,3 +178,28 @@ async def test_same_erase_twice(app_connection_string: str) -> None:
                 "status": "DONE",
                 "receipt": receipts[0],
             }
+
+
+async def test_old_buffer_after_erase(app_connection_string: str) -> None:
+    """Loophole 2: erased words must not come back through a newly registered device."""
+    old_words = make_event("e-1", text="I decided to take the Pune job.")
+    async with running_app(app_connection_string) as client:
+        owner = await sign_up(client, new_email())
+        first = await register_device(client, owner)
+        await first.switch("on", 0)
+        assert (await first.upload(old_words)).json()["results"][0]["status"] == "stored"
+        request = {"requestId": str(uuid4()), "password": PASSWORD}
+        erased = await client.post("/v1/erasures", json=request, headers=owner)
+        assert erased.json()["status"] == "DONE"
+
+        # The wearable still has its old buffer, and is registered again.
+        second = await register_device(client, owner)
+        await second.switch("on", 0)
+        reply = await second.upload(old_words)
+        result = reply.json()["results"][0]
+        assert result.get("code") == "CAPTURED_BEFORE_ERASE", f"erased words came back: {result}"
+        timeline = await client.get("/v1/events", headers=owner)
+        assert timeline.json()["events"] == []
+        # Words spoken after the erase are welcome.
+        new_words = make_event("e-2", capturedAt=datetime.now(UTC).isoformat())
+        assert (await second.upload(new_words)).json()["results"][0]["status"] == "stored"
