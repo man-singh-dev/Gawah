@@ -229,8 +229,8 @@ Other phrases are not understood, such as "this week", "next week", "next month"
 
 1. Find the type ("decide", "promise", "keep saying"), the dates and the remaining words. A type alone is enough: "What did I decide?" shows the decisions, newest first. With nothing to search for, or with two different dates, the status is `NEEDS_DETAIL`.
 2. Search only this owner's memories. **Every** remaining word must match after stemming. "Goa" never falls back to "Pune".
-3. A date matches when the words were said, or the date they refer to. The citation says which.
-4. Show quotes with their dates, or `NO_SUPPORT`: "I have no memory that supports an answer."
+3. A date matches when the words were said, or the date they refer to. The citation says which (`SAID` or `REFERS_TO`).
+4. Show the newest 20 memories, and say so if there are more. Show quotes with their dates, or `NO_SUPPORT`: "I have no memory that supports an answer."
 
 Strict matching misses some paraphrases. For a memory aid, a missed answer is better than a wrong one.
 
@@ -331,7 +331,8 @@ POST /v1/questions
 { "status": "ANSWERED",
   "interpretedRange": { "from": "2026-12-29", "to": "2026-12-29" },
   "answer": "On Tue 29 Dec 2026 you said: \"I decided to take the Pune job.\"",
-  "citations": [ { "memoryId": "…", "eventId": "…", "matchedOn": "SAID" } ] }
+  "citations": [ { "memoryId": "…", "eventId": "…", "quote": "…", "matchedOn": "SAID" } ],
+  "moreFound": false, "mayBeIncomplete": false }
 ```
 
 ## 8. Web client
@@ -426,6 +427,7 @@ A small set on purpose: one test for each loophole or decision in README.md, plu
 - [x] `test_sentence_kinds`: which sentences are decisions and intentions, and which only look like one
 - [x] `test_question_parts`: the type, dates and words found in a question
 - [x] `test_asked_at_limits`: a question from year 0001 or 9999 is refused and does not crash
+- [x] `test_answers_have_witnesses`: each question gets exactly the right quotes, or "no support", and no answer text is stored
 - [x] `test_late_event`: every arrival order gives identical memories
 - [x] `test_last_tuesday`: every row of the time table, plus midnight and offset edges
 

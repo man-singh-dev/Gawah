@@ -9,7 +9,7 @@ import psycopg
 from fastapi import FastAPI
 
 from gawah import db, errors, security
-from gawah.features import account, capture, device
+from gawah.features import account, capture, device, recall
 
 log = logging.getLogger("gawah")
 
@@ -37,6 +37,7 @@ def create_app(connection_details: str | None = None) -> FastAPI:
     master_key = db.read_secret("device_master_key")
     app.include_router(device.routes(pool, master_key))
     app.include_router(capture.routes(pool, master_key))
+    app.include_router(recall.routes(pool))
 
     @app.get("/health")
     async def health() -> dict[str, str]:

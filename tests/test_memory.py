@@ -15,7 +15,16 @@ from gawah.rules.memory import repeat_days
 from gawah.rules.question import Question, understand
 from gawah.rules.text import split_sentences
 from gawah.rules.time import DateRange, check_time, find_dates, parse_time
-from tests.conftest import Owner, SyncConnection, act_as, new_email
+from tests.conftest import (
+    Owner,
+    SyncConnection,
+    act_as,
+    make_event,
+    new_email,
+    register_device,
+    running_app,
+    sign_up,
+)
 
 
 @pytest.mark.parametrize(
@@ -139,7 +148,9 @@ async def test_late_event(pool: db.Pool, admin: SyncConnection) -> None:
     # Building everything again keeps the same IDs, and the citations that point to them.
     with admin.transaction():
         admin.execute(
-            "WITH answer AS (INSERT INTO answers (user_id, id) VALUES (%s, gen_random_uuid())"
+            "WITH answer AS (INSERT INTO answers (user_id, id, question, asked_at,"
+            " utc_offset_minutes, status, more_found, still_building)"
+            " VALUES (%s, gen_random_uuid(), 'x', now(), 330, 'ANSWERED', false, false)"
             " RETURNING user_id, id) INSERT INTO answer_citations"
             " SELECT user_id, answer.id, memory_id, event_pk"
             " FROM answer JOIN memory_sources USING (user_id)",
@@ -203,3 +214,67 @@ def test_asked_at_limits(asked_at: str, problem: str | None) -> None:
     assert isinstance(time, datetime)
     for phrase in ("yesterday", "last month", "tomorrow", "next Friday"):
         assert len(find_dates(phrase, time.date())) == 1
+
+
+async def test_answers_have_witnesses(app_connection_string: str, admin: SyncConnection) -> None:
+    said_by_asha = {
+        "2025-12-30T18:20:00+05:30": "I decided to take the Pune job. Nice day.",
+        "2025-12-31T09:00:00+05:30": "Yesterday was long. I decided yesterday to sell the bike.",
+        "2025-12-22T09:00:00+05:30": "I\u2019ll call Ravi about the flat.",
+        "2025-12-03T09:00:00+05:30": "I should drink more water.",
+        "2025-12-15T09:00:00+05:30": "I should drink more water.",
+        "2025-12-29T09:00:00+05:30": "I should drink more water!",
+    }
+    pune, bike = "I decided to take the Pune job.", "I decided yesterday to sell the bike."
+    ravi, water = "I\u2019ll call Ravi about the flat.", "I should drink more water."
+    # Asked on Friday 2 January 2026, so last Tuesday is 30 December.
+    questions = {
+        "What did I decide last Tuesday?": {(pune, "SAID"), (bike, "REFERS_TO")},
+        "What did I decide about the jobs?": {(pune, None)},
+        "What did I decide?": {(pune, None), (bike, None)},
+        "What did I promise Ravi?": {(ravi, None)},
+        "What do I keep saying?": {(water, None), (water[:-1] + "!", None)},
+        # Every word must match: Goa is not Pune, and one of two words is not enough.
+        "What did I decide about Goa?": set(),
+        "What did I decide about the Pune flat?": set(),
+        # Only Bilal spoke about a camera.
+        "Anything about the camera?": set(),
+    }
+    async with running_app(app_connection_string) as client:
+        asha, bilal = [await sign_up(client, new_email()) for _ in range(2)]
+        for owner, words in (
+            (asha, said_by_asha),
+            (bilal, {"2025-12-30T10:00:00+05:30": "I decided to lend Ravi the camera."}),
+        ):
+            wearable = await register_device(client, owner)
+            await wearable.switch("on", 0)
+            await wearable.upload(
+                *(
+                    make_event(f"e-{place}", capturedAt=time, text=text)
+                    for place, (time, text) in enumerate(words.items())
+                )
+            )
+
+        async def ask(text: str, asked_at: str = "2026-01-02T18:15:00+05:30") -> dict[str, object]:
+            reply = await client.post(
+                "/v1/questions", json={"text": text, "askedAt": asked_at}, headers=asha
+            )
+            body: dict[str, object] = reply.json()
+            return body
+
+        for text, expected in questions.items():
+            reply = await ask(text)
+            citations = reply["citations"]
+            assert isinstance(citations, list)
+            assert {(each["quote"], each["matchedOn"]) for each in citations} == expected, text
+            assert reply["status"] == ("ANSWERED" if expected else "NO_SUPPORT")
+            for quote, _ in expected - {(water, None)}:
+                assert quote in str(reply["answer"])
+        assert (await ask("What did I decide last Tuesday?"))["interpretedRange"] == {
+            "from": "2025-12-30",
+            "to": "2025-12-30",
+        }
+        assert (await ask("What did I say?"))["status"] == "NEEDS_DETAIL"
+        assert (await ask("yesterday", "0001-01-01T00:00:00+05:30"))["code"] == "TIME_OUT_OF_RANGE"
+    # The quotes are not saved with the answer.
+    assert "Pune job" not in str(admin.execute("SELECT answers::text FROM answers").fetchall())

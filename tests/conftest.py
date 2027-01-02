@@ -234,7 +234,10 @@ def create_owner(admin: SyncConnection) -> Owner:
             (owner.user, owner.memory, event_pk),
         )
         admin.execute(
-            "INSERT INTO answers (user_id, id) VALUES (%s, %s)", (owner.user, owner.answer)
+            "INSERT INTO answers (user_id, id, question, asked_at, utc_offset_minutes, status,"
+            " more_found, still_building)"
+            " VALUES (%s, %s, 'What did I decide?', now(), 330, 'ANSWERED', false, false)",
+            (owner.user, owner.answer),
         )
         admin.execute(
             "INSERT INTO answer_citations (user_id, answer_id, memory_id, event_pk)"
