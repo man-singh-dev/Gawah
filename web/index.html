@@ -22,6 +22,7 @@
 <main id="signed-out">
   <form id="sign-in" class="sheet">
     <h2>Open your record</h2>
+    <p class="help">Gawah remembers what you said, and shows your exact words behind every answer.</p>
     <label for="email">Email</label>
     <input id="email" type="email" autocomplete="username" required>
     <label for="password">Password</label>
@@ -68,15 +69,20 @@
   </section>
 
   <div id="record">
-    <section aria-labelledby="ask-title">
+    <section id="questions" aria-labelledby="ask-title">
       <h2 id="ask-title">Ask your record</h2>
       <form id="ask">
         <label for="question">Your question</label>
         <div class="ask-row">
           <input id="question" maxlength="1000" autocomplete="off" aria-describedby="question-help" required>
-          <button type="submit">Ask</button>
+          <button type="submit" id="ask-button">Ask</button>
         </div>
-        <p id="question-help" class="help">For example: What did I decide last Tuesday? What did I promise Ravi? What do I keep saying?</p>
+        <div id="question-help" class="examples">
+          <span class="help">Try:</span>
+          <button type="button" class="example">What did I decide last Tuesday?</button>
+          <button type="button" class="example">What did I promise?</button>
+          <button type="button" class="example">What do I keep saying?</button>
+        </div>
       </form>
       <p id="record-problem" class="problem" role="alert"></p>
       <article id="answer" tabindex="-1" aria-labelledby="asked" hidden>
@@ -99,7 +105,7 @@
     </section>
     <section id="your-data" aria-labelledby="data-title">
       <h2 id="data-title">Your data</h2>
-      <div>
+      <div class="card">
         <h3>Export</h3>
         <p>A ZIP file with everything on your record at the moment you start it.</p>
         <p id="export-state" role="status"></p>
@@ -109,19 +115,25 @@
         </div>
         <p id="data-problem" class="problem" role="alert"></p>
       </div>
-      <div>
+      <div class="card">
         <h3>Erase receipts</h3>
         <p id="no-receipts">You have not erased anything.</p>
         <ul id="receipts"></ul>
         <p class="help">A receipt has only numbers, never your words. Keep the code under it: if somebody changes this record later, the code no longer matches.</p>
       </div>
-      <form id="erase-all">
+      <form id="erase-all" class="card">
         <h3>Erase everything</h3>
         <p>This removes every word, memory, answer, export and wearable. Nobody can undo it. Your account stays.</p>
-        <label for="erase-word">Type ERASE</label>
-        <input id="erase-word" autocomplete="off" pattern="ERASE" title="Type ERASE in capital letters" required>
-        <label for="erase-password">Your password</label>
-        <input id="erase-password" type="password" autocomplete="current-password" maxlength="128" required>
+        <div class="erase-fields">
+          <div>
+            <label for="erase-word">Type ERASE</label>
+            <input id="erase-word" autocomplete="off" pattern="ERASE" title="Type ERASE in capital letters" required>
+          </div>
+          <div>
+            <label for="erase-password">Your password</label>
+            <input id="erase-password" type="password" autocomplete="current-password" maxlength="128" required>
+          </div>
+        </div>
         <p id="erase-problem" class="problem" role="alert"></p>
         <div class="actions"><button type="submit" class="stamp">Erase everything</button></div>
       </form>

@@ -5,6 +5,7 @@
 
 :root {
   --paper: #F3F1E7;
+  --sheet: #FBFAF4; /* Paper lying on the desk. */
   --ink: #1E2A2F;
   --soft-ink: #56625F;
   --rule: #C9CDBF;
@@ -17,15 +18,15 @@
 [hidden] { display: none !important; }
 body { margin: 0 auto; max-width: 74rem; padding: 0 1.5rem 4rem; background: var(--paper); color: var(--ink); font: 1rem/1.55 "Public Sans", system-ui, sans-serif; }
 h1, h2, p, ol, ul, q { margin: 0; padding: 0; }
-h1 { font-size: 1.75rem; line-height: 1.2; }
-h2 { font-size: 1.125rem; margin-bottom: 1rem; }
+h1 { font-size: 2.1rem; line-height: 1.1; letter-spacing: -.02em; }
+h2 { font-size: 1.25rem; margin-bottom: 1rem; }
 h3 { margin: 0; font-size: 1rem; }
 ol, ul { list-style: none; }
 
 .caption { display: flex; flex-wrap: wrap; align-items: baseline; gap: .25rem 1rem; padding: 1.5rem 0 1rem; border-bottom: 3px double var(--ink); }
 .caption p { color: var(--soft-ink); }
 #account { margin-left: auto; display: flex; align-items: baseline; gap: 1rem; overflow-wrap: anywhere; }
-#notice { min-height: 2.5rem; padding: .5rem 0; color: var(--soft-ink); }
+#notice { min-height: 3rem; padding: .75rem 0; color: var(--ink); }
 
 button, input, textarea { font: inherit; color: inherit; }
 button { padding: .55rem 1.1rem; border: 1px solid var(--ink); border-radius: 2px; background: var(--ink); color: var(--paper); font-weight: 600; white-space: nowrap; cursor: pointer; }
@@ -34,7 +35,7 @@ button:hover { text-decoration: underline; text-underline-offset: .2em; }
 button[aria-disabled="true"] { opacity: .6; cursor: progress; }
 :focus-visible { outline: 3px solid var(--ink); outline-offset: 3px; }
 label { display: block; margin: 1rem 0 .3rem; font-weight: 600; }
-input, textarea { width: 100%; padding: .55rem .7rem; border: 1px solid var(--soft-ink); border-radius: 2px; background: #FBFAF4; }
+input, textarea { width: 100%; padding: .55rem .7rem; border: 1px solid var(--soft-ink); border-radius: 2px; background: #FFF; }
 textarea { font-family: var(--words); line-height: var(--line); resize: vertical; }
 .help { margin-top: .3rem; color: var(--soft-ink); font-size: .9rem; }
 .problem { margin-top: .75rem; font-weight: 600; }
@@ -42,19 +43,21 @@ textarea { font-family: var(--words); line-height: var(--line); resize: vertical
 .actions { display: flex; flex-wrap: wrap; gap: .75rem; margin-top: 1.25rem; }
 
 /* Court paper: a double line down the left, with the line numbers outside it. */
-.sheet { position: relative; padding: 1.5rem 0 2rem 4.5rem; }
+.sheet, .card, #wearable, #questions { border: 1px solid var(--rule); border-radius: 3px; background: var(--sheet); }
+.card, #wearable, #questions { padding: 1.5rem; }
+.sheet { position: relative; padding: 1.5rem 1.5rem 2rem 4.5rem; }
 .sheet::before { content: ""; position: absolute; inset: 0 auto 0 3.25rem; border-left: 3px double var(--rule); }
-#sign-in { max-width: 30rem; margin: 2rem auto 0; }
+#sign-in { max-width: 32rem; margin: 2rem auto 0; padding-bottom: 2.25rem; }
+#sign-in h2 { margin-bottom: .25rem; }
 
-#signed-in { display: grid; grid-template-columns: 19rem minmax(0, 1fr); gap: 3rem; align-items: start; }
-#wearable, #record { padding-top: 1.5rem; }
+#signed-in { display: grid; grid-template-columns: 20rem minmax(0, 1fr); gap: 1.5rem; align-items: start; }
 #devices { margin: 1rem 0; }
 #devices li { display: flex; align-items: center; justify-content: space-between; gap: 1rem; padding: .6rem 0; border-top: 1px solid var(--rule); }
 #register { margin-top: .5rem; }
 
 #switch { display: flex; white-space: normal; align-items: center; gap: 1.1rem; width: 100%; min-height: 7rem; padding: 1.1rem; border: 2px solid var(--stamp-red); background: none; color: var(--stamp-red); font-size: 1.2rem; line-height: 1.35; text-align: left; }
 #switch[aria-checked="true"] { border-color: var(--file-green); color: var(--file-green); }
-#switch:hover { text-decoration: none; background: #FBFAF4; }
+#switch:hover { text-decoration: none; background: var(--paper); }
 .track { flex: none; width: 2.5rem; height: 4.5rem; padding: .25rem; border: 2px solid currentColor; border-radius: 1.25rem; }
 .knob { display: block; width: 100%; height: 1.75rem; border-radius: 1rem; background: currentColor; transform: translateY(1.95rem); transition: transform .18s ease-out; }
 #switch[aria-checked="true"] .knob { transform: none; }
@@ -71,29 +74,40 @@ textarea { font-family: var(--words); line-height: var(--line); resize: vertical
 .words { font-family: var(--words); font-size: 1.05rem; overflow-wrap: anywhere; white-space: pre-wrap; }
 
 .ask-row { display: flex; gap: .75rem; }
+.ask-row input { font-size: 1.1rem; }
+.examples { display: flex; flex-wrap: wrap; align-items: baseline; gap: .5rem; margin-top: .75rem; }
+.examples .help { margin: 0; }
+.example { padding: .2rem .7rem; border-color: var(--rule); border-radius: 1rem; background: none; color: var(--ink); font-size: .9rem; font-weight: 400; }
+.example:hover { border-color: var(--ink); text-decoration: none; }
 /* The answer on the left, its witnesses in the right margin. */
 #answer { display: grid; grid-template-columns: minmax(0, 1fr) 15rem; gap: 2rem; margin-top: 1.5rem; padding-top: 1.25rem; border-top: 1px solid var(--ink); }
 #answer:focus { outline: none; }
 #answer h3 { margin-bottom: .75rem; overflow-wrap: anywhere; }
-#answer-lines li { margin-bottom: 1rem; }
+#answer-lines li { margin-bottom: 1rem; font-size: 1.1rem; }
+#answer-lines .words { font-size: 1.15rem; }
 #witness-side { padding-left: 1.25rem; border-left: 1px solid var(--rule); }
 #witnesses li { margin-bottom: 1.1rem; }
 #witnesses .help { margin: .3rem 0 0; }
-button.exhibit { padding: 0 .45rem; border-color: var(--soft-ink); background: none; color: var(--ink); font-size: .85rem; line-height: 1.5; }
+button.exhibit { padding: 0 .45rem; border-color: var(--ink); background: none; color: var(--ink); font-size: .85rem; line-height: 1.5; }
+button.exhibit:hover { background: var(--ink); color: var(--paper); text-decoration: none; }
 #answer-lines .exhibit { margin-right: .3rem; }
 
 .erase-line { padding: 0 .4rem; border-color: transparent; background: none; color: var(--soft-ink); font-size: .85rem; font-weight: 400; line-height: inherit; }
 .erase-line.asking, .stamp { border-color: var(--stamp-red); background: var(--stamp-red); color: var(--paper); }
 #transcript-title:focus { outline: none; }
 
-#your-data { margin-top: 1rem; padding-top: 1.5rem; border-top: 3px double var(--ink); }
-#your-data > div, #erase-all { max-width: 40rem; margin-bottom: 2.25rem; }
+#your-data { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 1.5rem; margin-top: 2.5rem; padding-top: 1.5rem; border-top: 3px double var(--ink); }
+#your-data h2 { margin: 0; }
+#your-data h2, #erase-all { grid-column: 1 / -1; }
+#erase-all { border-top: 3px solid var(--stamp-red); }
+.erase-fields { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 0 1.5rem; }
 #your-data h3 { margin-bottom: .4rem; }
 #export-state:not(:empty) { margin-top: .6rem; font-weight: 600; }
 #receipts li { padding: .6rem 0; border-bottom: 1px solid var(--rule); }
 .hash { color: var(--soft-ink); font-size: .8rem; overflow-wrap: anywhere; }
 
-#record .sheet { margin-top: 2rem; }
+#record .sheet { margin-top: 1.5rem; }
+.transcript li:hover { background: var(--paper); }
 #days section { margin-bottom: 2rem; }
 #days h3 { margin-bottom: .5rem; }
 .transcript { counter-reset: line; }
@@ -108,7 +122,9 @@ mark { padding: .15rem 0; background: var(--ink); color: var(--paper); box-decor
   body { padding: 0 1rem 3rem; }
   #signed-in { grid-template-columns: minmax(0, 1fr); gap: 1.5rem; }
   #account { margin-left: 0; width: 100%; justify-content: space-between; }
-  .sheet { padding-left: 2.75rem; }
+  .card, #wearable, #questions { padding: 1rem; }
+  #your-data, .erase-fields { grid-template-columns: minmax(0, 1fr); }
+  .sheet { padding: 1rem 1rem 1.5rem 2.75rem; }
   .sheet::before { left: 2rem; }
   .transcript li::before { left: -2.75rem; width: 1.6rem; }
   #answer { grid-template-columns: minmax(0, 1fr); gap: 1rem; }

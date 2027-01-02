@@ -175,6 +175,13 @@ $("ask").addEventListener("submit", (event) => {
   });
 });
 
+for (const example of document.querySelectorAll(".example")) {
+  example.addEventListener("click", () => {
+    $("question").value = example.textContent;
+    $("ask").requestSubmit($("ask-button"));
+  });
+}
+
 export function clearRecord() {
   events = [];
   olderThan = null;
