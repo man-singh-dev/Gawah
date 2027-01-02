@@ -5,6 +5,7 @@ import os
 import subprocess
 import sys
 from collections.abc import AsyncIterator
+from datetime import UTC, datetime, timedelta
 from uuid import UUID
 
 import httpx
@@ -156,6 +157,54 @@ async def test_switch_off_beats_upload(
                 pass
         assert (await upload).json()["code"] == "DEVICE_SWITCH_OFF"
     assert len(payloads(admin, device)) == 1
+
+
+async def test_second_device_cannot_bypass_off(
+    app_connection_string: str, admin: SyncConnection
+) -> None:
+    """Words recorded while the first device was off must not get in through a new one."""
+    now = datetime.now(UTC)
+
+    def hours_ago(hours: float) -> datetime:
+        return now - timedelta(hours=hours)
+
+    def set_history(device: Wearable, *reported_at: datetime) -> None:
+        for version, time in enumerate(reported_at):
+            admin.execute(
+                "UPDATE switch_reports SET reported_at = %s WHERE device_id = %s AND version = %s",
+                (time, device.id, version),
+            )
+
+    cases = {
+        "before-any-device": (hours_ago(6), "stored"),
+        "first-was-on": (hours_ago(3.5), "stored"),
+        "first-was-off": (hours_ago(2), "CAPTURED_WHILE_OFF"),
+        # The second device is registered and on by now, so the first one no longer matters.
+        "second-is-on": (hours_ago(0.25), "stored"),
+    }
+    async with running_app(app_connection_string) as client:
+        owner = await sign_up(client, new_email())
+        first = await register_device(client, owner)
+        await first.switch("on", 0)
+        await first.switch("off")
+        set_history(first, hours_ago(5), hours_ago(4), hours_ago(3))
+        second = await register_device(client, owner)
+        await second.switch("on", 0)
+        set_history(second, hours_ago(1), hours_ago(0.5))
+
+        reply = await second.upload(
+            *(make_event(name, capturedAt=time.isoformat()) for name, (time, _) in cases.items())
+        )
+        outcomes = {
+            result["eventId"]: result.get("code", result["status"])
+            for result in reply.json()["results"]
+        }
+        assert outcomes == {name: expected for name, (_, expected) in cases.items()}
+
+        # Revoking the first device does not open the door either.
+        await client.delete(f"/v1/devices/{first.id}", headers=owner)
+        reply = await second.upload(make_event("revoked", capturedAt=hours_ago(2).isoformat()))
+        assert reply.json()["results"][0].get("code") == "CAPTURED_WHILE_OFF"
 
 
 async def test_replay(app_connection_string: str, admin: SyncConnection) -> None:
