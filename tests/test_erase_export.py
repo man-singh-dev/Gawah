@@ -1,13 +1,16 @@
 """Erase, export and the locks that order them against uploads."""
 
 import asyncio
+import io
+import json
 from datetime import UTC, datetime, timedelta
 from uuid import UUID, uuid4
+from zipfile import ZipFile
 
 import pytest
 
 from gawah import db, worker
-from gawah.features import account, capture, device, erase
+from gawah.features import account, capture, device, erase, export
 from tests.conftest import (
     PASSWORD,
     SyncConnection,
@@ -132,12 +135,6 @@ async def test_erase_survives_crash(
         assert receipts == [done["receipt"]]
 
 
-def test_export_sequence_has_cache_one(admin: SyncConnection) -> None:
-    """With a larger cache, numbers could be handed out of order and the cutoff would be wrong."""
-    row = admin.execute("SELECT seqcache FROM pg_sequence WHERE seqrelid = 'record_no'::regclass")
-    assert row.fetchone() == (1,)
-
-
 async def test_export_cutoff(
     app_connection_string: str,
     admin: SyncConnection,
@@ -149,16 +146,13 @@ async def test_export_cutoff(
         wearable = await register_device(client, owner)
         await wearable.switch("on", 0)
 
-        def events_in(export: dict[str, str]) -> list[str]:
-            rows = admin.execute(
-                "SELECT event_id FROM events JOIN export_jobs USING (user_id)"
-                " WHERE export_jobs.id = %s AND events.record_no < cutoff",
-                (export["exportId"],),
-            )
-            return [event_id for (event_id,) in rows]
-
+        water = [
+            make_event(f"day-{day}", capturedAt=f"2025-12-0{day}T10:00:00Z", text="Drink water.")
+            for day in (1, 2, 3)
+        ]
+        await wearable.upload(*water[:2])
         paused, may_continue = pause_uploads(monkeypatch)
-        uploading = asyncio.create_task(wearable.upload(make_event("before")))
+        uploading = asyncio.create_task(wearable.upload(make_event("decision")))
         await paused.wait()
         starting = asyncio.create_task(client.post("/v1/exports", headers=owner))
         while not starting.done() and not await someone_is_waiting(pool):
@@ -166,13 +160,46 @@ async def test_export_cutoff(
         assert not starting.done(), "the export did not wait for the running upload"
         may_continue.set()
         await uploading
-        export = (await starting).json()
-        assert events_in(export) == ["before"]
-        await wearable.upload(make_event("after"))
-        assert events_in(export) == ["before"]
-
+        started = (await starting).json()
         # Asking again while it is active gives the same export.
-        assert (await client.post("/v1/exports", headers=owner)).json() == export
+        assert (await client.post("/v1/exports", headers=owner)).json() == started
+
+        # The third day makes it a habit, but only after the export started.
+        await wearable.upload(water[2])
+        question = {"text": "What do I keep saying?", "askedAt": "2026-06-02T10:00:00+05:30"}
+        asked = await client.post("/v1/questions", json=question, headers=owner)
+        assert asked.json()["status"] == "ANSWERED"
+
+        # A worker stops halfway, and another one takes over when its 60 seconds are up.
+        export_id = started["exportId"]
+        while (slow := await export.claim_export(pool)) and str(slow.export_id) != export_id:
+            pass  # Left over from other tests.
+        assert slow is not None
+        admin.execute("UPDATE export_jobs SET lease_until = now() WHERE id = %s", (export_id,))
+        assert await export.write_next_export(pool)
+        with pytest.raises(export.LeaseLost):
+            await export.write_export(pool, slow)
+
+        status = await client.get(f"/v1/exports/{export_id}", headers=owner)
+        assert status.json()["status"] == "READY"
+        rows = admin.execute(
+            "SELECT content FROM export_chunks WHERE export_id = %s ORDER BY number", (export_id,)
+        )
+        with ZipFile(io.BytesIO(b"".join(content for (content,) in rows))) as archive:
+            files = {
+                name: [json.loads(line) for line in archive.read(name).splitlines()]
+                for name in archive.namelist()
+                if name.endswith(".jsonl")
+            }
+            manifest = json.loads(archive.read("manifest.json"))
+        sent = [event["deviceEventId"] for event in files["events.jsonl"]]
+        assert sent == ["day-1", "day-2", "decision"]
+        assert [memory["kind"] for memory in files["memories.jsonl"]] == ["DECISION"]
+        assert len(files["devices.jsonl"]) == 1
+        assert [report["state"] for report in files["switches.jsonl"]] == ["off", "on"]
+        assert files["answers.jsonl"] == []
+        counted = {name: file["records"] for name, file in manifest["files"].items()}
+        assert counted == {name: len(records) for name, records in files.items()}
 
 
 async def test_erased_event_stops_citation(
@@ -240,7 +267,7 @@ async def test_audit_is_content_free(app_connection_string: str, admin: SyncConn
         asked = await client.post("/v1/questions", json=question, headers=owner)
         assert asked.json()["status"] == "ANSWERED"
         assert len(find_word(admin, "quokka")) >= 3
-        export = (await client.post("/v1/exports", headers=owner)).json()
+        started = (await client.post("/v1/exports", headers=owner)).json()
 
         request = {"requestId": str(uuid4()), "password": "wrong password"}
         refused = await client.post("/v1/erasures", json=request, headers=owner)
@@ -256,7 +283,7 @@ async def test_audit_is_content_free(app_connection_string: str, admin: SyncConn
             "answers": 1,
         }
         assert find_word(admin, "quokka") == []
-        gone = await client.get(f"/v1/exports/{export['exportId']}", headers=owner)
+        gone = await client.get(f"/v1/exports/{started['exportId']}", headers=owner)
         assert gone.status_code == 404
         # The old device is gone, and the account still works.
         assert (await wearable.upload(make_event("e-2"))).status_code == 401

@@ -1,13 +1,14 @@
-"""Background work: finishes interrupted erases and builds memories. Exports come later."""
+"""Background work: finishes interrupted erases, builds memories and writes exports."""
 
 import asyncio
 import logging
 import signal
+from collections.abc import Awaitable, Callable
 from datetime import UTC, datetime, timedelta
 from uuid import UUID
 
 from gawah import db
-from gawah.features import erase
+from gawah.features import erase, export
 from gawah.features.memory import derive_waiting
 
 log = logging.getLogger("gawah")
@@ -15,14 +16,6 @@ log = logging.getLogger("gawah")
 IDLE_SECONDS = 1
 # The app normally finishes an erase itself, so give it time first.
 ERASE_IS_LATE = timedelta(seconds=10)
-
-
-async def next_owner(pool: db.Pool, after: UUID) -> tuple[UUID, int] | None:
-    async with pool.connection() as conn:
-        found = await (
-            await conn.execute("SELECT * FROM next_derive_owner(%s)", (after,))
-        ).fetchone()
-    return None if found is None else (found[0], found[1])
 
 
 async def finish_late_erase(pool: db.Pool, audit_key: str, now: datetime) -> bool:
@@ -38,26 +31,45 @@ async def finish_late_erase(pool: db.Pool, audit_key: str, now: datetime) -> boo
     return True
 
 
+class MemoryBuilder:
+    """Takes the owners in turn, so a busy one cannot block the rest."""
+
+    def __init__(self, pool: db.Pool) -> None:
+        self._pool = pool
+        self._last_owner = UUID(int=0)
+
+    async def build_next(self) -> bool:
+        """Builds memories for one owner. Returns False if nobody is waiting."""
+        async with self._pool.connection() as conn:
+            found = await (
+                await conn.execute("SELECT * FROM next_derive_owner(%s)", (self._last_owner,))
+            ).fetchone()
+        if found is None:
+            return False
+        # Remember the owner first. If their work fails, the next one still gets a turn.
+        self._last_owner, erase_epoch = found
+        await derive_waiting(self._pool, self._last_owner, erase_epoch)
+        return True
+
+
 async def work(pool: db.Pool, audit_key: str, stop: asyncio.Event) -> None:
-    last_owner = UUID(int=0)
+    jobs: dict[str, Callable[[], Awaitable[bool]]] = {
+        "erase": lambda: finish_late_erase(pool, audit_key, datetime.now(UTC)),
+        "memory": MemoryBuilder(pool).build_next,
+        "export": lambda: export.write_next_export(pool),
+    }
     while not stop.is_set():
-        # On its own, so an erase that keeps failing cannot stop everybody's memories.
-        try:
-            if await finish_late_erase(pool, audit_key, datetime.now(UTC)):
-                continue
-        except Exception as error:
-            log.warning("erase problem: %s", type(error).__name__)
-        try:
-            found = await next_owner(pool, last_owner)
-            if found is not None:
-                # Remember the owner first. If their work fails, the next one still gets a turn.
-                last_owner, erase_epoch = found
-                await derive_waiting(pool, last_owner, erase_epoch)
-                continue
-        except Exception as error:
-            # The tasks are still in the database, so nothing is lost. Only the type is
-            # logged, because the message can contain the owner's words.
-            log.warning("worker problem: %s", type(error).__name__)
+        found_work = False
+        # One of each per round, so no kind of work can hold up the others.
+        for name, job in jobs.items():
+            try:
+                found_work = await job() or found_work
+            except Exception as error:
+                # The work is still in the database, so nothing is lost. Only the type is
+                # logged, because the message can contain the owner's words.
+                log.warning("%s problem: %s", name, type(error).__name__)
+        if found_work:
+            continue
         try:
             await asyncio.wait_for(stop.wait(), IDLE_SECONDS)
         except TimeoutError:

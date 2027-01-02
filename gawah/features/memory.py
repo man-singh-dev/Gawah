@@ -19,6 +19,41 @@ def memory_id(owner_id: UUID, kind: str, source: str) -> UUID:
     return uuid5(owner_id, f"{kind}:{source}")
 
 
+class RebuiltMemories:
+    """Works out memories from the events it is given, by the same rules as the live ones."""
+
+    def __init__(self, owner_id: UUID) -> None:
+        self._owner_id = owner_id
+        self._records: list[dict[str, object]] = []
+        # For each sentence, every event it was said in: public ID, day and exact words.
+        self._said: defaultdict[bytes, dict[UUID, tuple[date, str]]] = defaultdict(dict)
+
+    def _record(self, kind: str, source: str, proof: list[tuple[UUID, str]]) -> dict[str, object]:
+        return {
+            "memoryId": str(memory_id(self._owner_id, kind, source)),
+            "kind": kind,
+            "sources": [{"eventId": str(event_id), "quote": quote} for event_id, quote in proof],
+        }
+
+    def add(self, event_id: UUID, day: date, text: str) -> None:
+        for place, sentence in enumerate(split_sentences(text)):
+            if sentence.kind is not None:
+                proof = [(event_id, sentence.quote)]
+                self._records.append(self._record(sentence.kind, f"{event_id}:{place}", proof))
+            if can_repeat(sentence.normalised):
+                # Said twice in one event, the first place counts, as in the live memories.
+                self._said[sentence.normalised_hash].setdefault(event_id, (day, sentence.quote))
+
+    def records(self) -> list[dict[str, object]]:
+        repeats = []
+        for sentence, events in self._said.items():
+            days = repeat_days(day for day, _ in events.values())
+            proof = [(event_id, quote) for event_id, (day, quote) in events.items() if day in days]
+            if proof:
+                repeats.append(self._record("REPEAT", sentence.hex(), proof))
+        return self._records + repeats
+
+
 async def _add_sources(conn: db.Connection, owner_id: UUID, wanted: dict[UUID, Sources]) -> None:
     rows = sorted(
         (memory, event_pk, place)

@@ -183,24 +183,31 @@ async def ask(
     return _reply(saved, witnesses)
 
 
-async def reopen(pool: db.Pool, owner: SignedInOwner, answer_id: UUID) -> dict[str, object]:
-    """Writes the answer again from the citations that are left."""
-    async with db.owner_transaction(pool, owner.user_id, owner.erase_epoch) as conn:
-        found = await (
-            await conn.execute(
-                "SELECT question, asked_at, utc_offset_minutes, status, more_found, still_building"
-                " FROM answers WHERE id = %s",
-                (answer_id,),
-            )
-        ).fetchone()
-        if found is None:
-            raise ApiError(404, "NOT_FOUND", "Not found.")
-        witnesses = await _load_witnesses(conn, answer_id)
+async def read_answer(conn: db.Connection, answer_id: UUID) -> dict[str, object] | None:
+    """Writes the answer again from the citations that are left. Exports use this too."""
+    found = await (
+        await conn.execute(
+            "SELECT question, asked_at, utc_offset_minutes, status, more_found, still_building"
+            " FROM answers WHERE id = %s",
+            (answer_id,),
+        )
+    ).fetchone()
+    if found is None:
+        return None
+    witnesses = await _load_witnesses(conn, answer_id)
     text, asked_at, offset, status, more_found, still_building = found
     asked_at = asked_at.astimezone(timezone(timedelta(minutes=offset)))
     return _reply(
         SavedAnswer(answer_id, text, asked_at, status, more_found, still_building), witnesses
     )
+
+
+async def reopen(pool: db.Pool, owner: SignedInOwner, answer_id: UUID) -> dict[str, object]:
+    async with db.owner_transaction(pool, owner.user_id, owner.erase_epoch) as conn:
+        found = await read_answer(conn, answer_id)
+    if found is None:
+        raise ApiError(404, "NOT_FOUND", "Not found.")
+    return found
 
 
 async def timeline(
