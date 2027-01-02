@@ -18,7 +18,7 @@ from gawah.features.device import (
     device_transaction,
     switch_version_header,
 )
-from gawah.rules.event import Event, check_event, valid_event_id
+from gawah.rules.event import Event, check_event, event_key, valid_event_id
 from gawah.rules.text import split_sentences
 
 MOST_BATCH_BYTES = 2 * 1024 * 1024
@@ -66,6 +66,15 @@ async def _stored_fingerprints(
         (device_id, event_ids),
     )
     return {event_id: fingerprint for event_id, fingerprint in await rows.fetchall()}
+
+
+async def _erased_ids(conn: db.Connection, device_id: UUID, event_ids: list[str]) -> set[str]:
+    by_key = {event_key(event_id): event_id for event_id in event_ids}
+    rows = await conn.execute(
+        "SELECT key_hash FROM erased_event_keys WHERE device_id = %s AND key_hash = ANY(%s)",
+        (device_id, list(by_key)),
+    )
+    return {by_key[key] for (key,) in await rows.fetchall()}
 
 
 async def _captured_while_off(
@@ -178,10 +187,11 @@ async def store_batch(
             conn, signed.device_id, [event.event_id for event in events]
         )
         unseen = [event for event in events if event.event_id not in fingerprints]
+        erased = await _erased_ids(conn, signed.device_id, [event.event_id for event in unseen])
         while_off = await _captured_while_off(conn, signed.device_id, unseen)
         new: dict[str, Event] = {}
         for event in unseen:
-            if event not in while_off:
+            if event.event_id not in erased and event not in while_off:
                 new.setdefault(event.event_id, event)  # The first version wins.
         stored = await _insert_events(conn, signed, list(new.values()))
         # Includes what another upload stored while we waited for it.
@@ -194,6 +204,8 @@ async def store_batch(
                 results.append(rejected(item))
             elif new.get(item.event_id) is item and item.event_id in stored:
                 results.append(Result("stored"))
+            elif item.event_id in erased:
+                results.append(Result("erased"))
             elif item in while_off:
                 results.append(rejected("CAPTURED_WHILE_OFF"))
             elif item.fingerprint == fingerprints[item.event_id]:

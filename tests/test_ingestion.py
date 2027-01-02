@@ -226,6 +226,16 @@ async def test_replay(app_connection_string: str, admin: SyncConnection) -> None
         late = await device.send("POST", batch_path, batch, seconds_ago=301)
         assert late.json()["code"] == "CLOCK_SKEW"
 
+        # Once erased, an event cannot come back by being sent again.
+        erased = make_event("e-2")
+        await device.upload(erased)
+        timeline = await client.get("/v1/events", headers=device.owner)
+        newest = timeline.json()["events"][0]["eventId"]
+        reply = await client.delete(f"/v1/events/{newest}", headers=device.owner)
+        assert reply.status_code == 204
+        reply = await device.upload(erased)
+        assert reply.json()["results"] == [{"eventId": "e-2", "status": "erased"}]
+
         off = await device.switch("off")
         reply = await device.send("POST", batch_path, batch)
         assert reply.json()["code"] == "DEVICE_SWITCH_OFF"

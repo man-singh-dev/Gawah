@@ -33,6 +33,8 @@ OWNER_ENDPOINTS = {
     ("POST", "/v1/questions"),
     ("GET", "/v1/questions/{question_id}"),
     ("GET", "/v1/events"),
+    ("DELETE", "/v1/events/{event_id}"),
+    ("GET", "/v1/audit"),
 }
 DEVICE_ENDPOINTS = {("PUT", "/v1/devices/{device_id}/switch"), ("POST", "/v1/events:batch")}
 
@@ -60,8 +62,13 @@ async def test_tenant_isolation(app_connection_string: str, admin: SyncConnectio
         )
         assert asked.json()["status"] == "ANSWERED"
         question_id = asked.json()["questionId"]
+        asha_events = (await client.get("/v1/events", headers=asha)).json()["events"]
         for method, template in OWNER_ENDPOINTS:
-            path = template.format(device_id=asha_device.id, question_id=question_id)
+            path = template.format(
+                device_id=asha_device.id,
+                question_id=question_id,
+                event_id=asha_events[0]["eventId"],
+            )
             for headers in ({}, {"Authorization": "Bearer wrong"}, {"Authorization": PASSWORD}):
                 reply = await client.request(method, path, headers=headers)
                 assert (reply.status_code, reply.json()["code"]) == (401, "NOT_SIGNED_IN")
@@ -84,8 +91,9 @@ async def test_tenant_isolation(app_connection_string: str, admin: SyncConnectio
         devices = (await client.get("/v1/devices", headers=bilal)).json()["devices"]
         assert [found["deviceId"] for found in devices] == [bilal_device.id]
         assert (await client.get("/v1/events", headers=bilal)).json()["events"] == []
-        asha_events = (await client.get("/v1/events", headers=asha)).json()["events"]
-        assert len(asha_events) == 1
+        assert (await client.get("/v1/audit", headers=bilal)).json()["receipts"] == []
+        # Bilal's attempts to erase it changed nothing.
+        assert (await client.get("/v1/events", headers=asha)).json()["events"] == asha_events
         stolen = await client.get(f"/v1/events?before={asha_events[0]['eventId']}", headers=bilal)
         assert stolen.status_code == 404
         # Asha's device is untouched and still answers to its own secret.

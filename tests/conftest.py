@@ -36,6 +36,7 @@ OWNER_TABLES = [
     "answer_citations",
     "entity_links",
     "erase_audit",
+    "erased_event_keys",
 ]
 
 type SyncConnection = psycopg.Connection[TupleRow]
@@ -101,6 +102,19 @@ async def sign_up(client: httpx.AsyncClient, email: str) -> dict[str, str]:
     reply = await client.post("/v1/signup", json={"email": email, "password": PASSWORD})
     assert reply.status_code == 201
     return {"Authorization": f"Bearer {reply.json()['token']}"}
+
+
+def find_word(admin: SyncConnection, word: str) -> list[str]:
+    """Every table that still holds this word, in any column."""
+    tables = admin.execute("SELECT tablename FROM pg_tables WHERE schemaname = 'public'").fetchall()
+    found = []
+    for (table,) in tables:
+        query = sql.SQL("SELECT count(*) FROM {0} WHERE {0}::text ILIKE %s").format(
+            sql.Identifier(table)
+        )
+        if admin.execute(query, (f"%{word}%",)).fetchone() != (0,):
+            found.append(table)
+    return found
 
 
 @pytest.fixture
@@ -251,6 +265,10 @@ def create_owner(admin: SyncConnection) -> Owner:
             "INSERT INTO entity_links (user_id, event_pk, entity_id, label)"
             " VALUES (%s, %s, %s, 'Ravi')",
             (owner.user, event_pk, owner.entity),
+        )
+        admin.execute(
+            "INSERT INTO erased_event_keys (user_id, device_id, key_hash) VALUES (%s, %s, %s)",
+            (owner.user, owner.device, b"key"),
         )
         admin.execute(
             "INSERT INTO erase_audit (seq, user_id, erased_at, events, memories, devices, answers,"

@@ -37,6 +37,11 @@ def valid_event_id(event_id: str) -> bool:
     return EVENT_ID.fullmatch(event_id) is not None
 
 
+def event_key(event_id: str) -> bytes:
+    """All we keep of an erased event: enough to recognise it, and nothing it said."""
+    return hashlib.sha256(event_id.encode()).digest()
+
+
 def check_event(
     event_id: str, sequence: int, captured_at: str, text: str, now: datetime
 ) -> Event | str:

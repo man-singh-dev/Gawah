@@ -67,7 +67,7 @@ async def _wanted_repeats(
 
 
 async def update_repeats(conn: db.Connection, owner_id: UUID, hashes: list[bytes]) -> None:
-    """Brings the repeats for these sentences up to date. Needs the derive lock.
+    """Brings the repeats for these sentences up to date. Needs the derive lock, or the owner lock alone.
 
     Only the sources that differ are touched. Deleting a source also deletes the citations
     that point to it, so deleting everything and starting again would damage old answers.
