@@ -13,7 +13,7 @@ SMALLEST_OFFSET = timedelta(hours=-12)
 LARGEST_OFFSET = timedelta(hours=14)
 WEEKDAYS = ["monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday"]
 DATE_PHRASE = re.compile(
-    rf"\b(?:yesterday|tomorrow|last\s+(?:week|month|{'|'.join(WEEKDAYS)})"
+    rf"\b(?:today|yesterday|tomorrow|last\s+(?:week|month|{'|'.join(WEEKDAYS)})"
     rf"|next\s+(?:{'|'.join(WEEKDAYS)}))\b",
     re.IGNORECASE,
 )
@@ -44,6 +44,8 @@ def parse_time(text: str) -> datetime | None:
 
 def _meaning(phrase: str, anchor: date) -> DateRange:
     match phrase.lower().split():
+        case ["today"]:
+            return DateRange(anchor, anchor)
         case ["yesterday"]:
             return DateRange(anchor - ONE_DAY, anchor - ONE_DAY)
         case ["tomorrow"]:

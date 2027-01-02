@@ -23,6 +23,8 @@
 ### What "last Tuesday" means
 <!-- Define it. Give an example said on a Friday and one said on a Tuesday. -->
 
+Not understood: "this week", "next week", "next month", "on Tuesday" and written dates such as "29 December".
+
 ## Loophole review: what broke and how I fixed it
 <!-- Fill from your own run. LOOPHOLES.md explains how. Delete any block you did not test, and say so. -->
 

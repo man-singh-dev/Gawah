@@ -214,11 +214,16 @@ A phrase inside an event is resolved against **that event's local date**. A phra
 | **last Tuesday** | The most recent Tuesday strictly before the anchor day | 29 Dec 2026 |
 | last Tuesday, said on a Tuesday | Seven days earlier, never today | said 29 Dec: 22 Dec |
 | next Friday | The first Friday strictly after the anchor day | 8 Jan 2027 |
+| today | The anchor day itself | 1 Jan 2027 |
 | yesterday, tomorrow | One day either side | 31 Dec, 2 Jan |
 | last week | The previous Monday to Sunday | 21 to 27 Dec |
 | last month | The previous calendar month | December 2026 |
 
 Some people use "last Tuesday" for the Tuesday of last week. We picked one meaning, and every answer shows the date it used.
+
+Other phrases are not understood, such as "this week", "next week", "next month", "on Tuesday" or "29 December". "On Tuesday" can mean the last one or the next one, and Gawah does not guess.
+
+`askedAt` follows the same limits as an event's capture time: `INVALID_TIME` without a full date, time and offset, and `TIME_OUT_OF_RANGE` before 2000 or more than 5 minutes ahead. Without this, "yesterday" asked in the year 0001 would crash.
 
 ### Asking a question
 
