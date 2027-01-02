@@ -1,5 +1,6 @@
 """Splits what was said into sentences and finds decisions and intentions."""
 
+import hashlib
 import re
 import unicodedata
 from dataclasses import dataclass
@@ -21,6 +22,11 @@ class Sentence:
     quote: str  # Exactly what was said. This is what we show.
     normalised: str  # Only for comparing and matching.
     kind: str | None
+
+    @property
+    def normalised_hash(self) -> bytes:
+        """What the database indexes. A long sentence would not fit in an index."""
+        return hashlib.sha256(self.normalised.encode()).digest()
 
 
 def normalise(text: str) -> str:

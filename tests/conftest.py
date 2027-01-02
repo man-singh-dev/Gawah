@@ -220,9 +220,9 @@ def create_owner(admin: SyncConnection) -> Owner:
             "INSERT INTO derive_tasks (user_id, event_pk) VALUES (%s, %s)", (owner.user, event_pk)
         )
         admin.execute(
-            "INSERT INTO event_phrases (user_id, event_pk, place, normalised)"
-            " VALUES (%s, %s, 0, 'i decided to take the job')",
-            (owner.user, event_pk),
+            "INSERT INTO event_phrases (user_id, event_pk, place, normalised, normalised_hash)"
+            " VALUES (%s, %s, 0, 'i decided to take the job', %s)",
+            (owner.user, event_pk, b"hash"),
         )
         admin.execute(
             "INSERT INTO memories (user_id, id, kind) VALUES (%s, %s, 'DECISION')",

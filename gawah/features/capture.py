@@ -88,18 +88,20 @@ async def _captured_while_off(
 
 async def _save_phrases(conn: db.Connection, user_id: UUID, texts: dict[int, str]) -> None:
     phrases = [
-        (event_pk, place, sentence.normalised)
+        (event_pk, place, sentence)
         for event_pk, text in sorted(texts.items())
         for place, sentence in enumerate(split_sentences(text))
     ]
     await conn.execute(
-        "INSERT INTO event_phrases (user_id, event_pk, place, normalised)"
-        " SELECT %s::uuid, sent.* FROM unnest(%s::bigint[], %s::int[], %s::text[]) AS sent",
+        "INSERT INTO event_phrases (user_id, event_pk, place, normalised, normalised_hash)"
+        " SELECT %s::uuid, sent.*"
+        " FROM unnest(%s::bigint[], %s::int[], %s::text[], %s::bytea[]) AS sent",
         (
             user_id,
             [event_pk for event_pk, _, _ in phrases],
             [place for _, place, _ in phrases],
-            [normalised for _, _, normalised in phrases],
+            [sentence.normalised for _, _, sentence in phrases],
+            [sentence.normalised_hash for _, _, sentence in phrases],
         ),
     )
 
