@@ -38,6 +38,8 @@ OWNER_TABLES = [
     "erase_audit",
     "erased_event_keys",
     "erase_requests",
+    "export_jobs",
+    "export_chunks",
 ]
 
 type SyncConnection = psycopg.Connection[TupleRow]
@@ -190,6 +192,7 @@ class Owner:
     memory: UUID = field(default_factory=uuid4)
     answer: UUID = field(default_factory=uuid4)
     entity: UUID = field(default_factory=uuid4)
+    export: UUID = field(default_factory=uuid4)
 
 
 def act_as(conn: SyncConnection, owner: Owner) -> None:
@@ -270,6 +273,15 @@ def create_owner(admin: SyncConnection) -> Owner:
         admin.execute(
             "INSERT INTO erased_event_keys (user_id, device_id, key_hash) VALUES (%s, %s, %s)",
             (owner.user, owner.device, b"key"),
+        )
+        admin.execute(
+            "INSERT INTO export_jobs (user_id, id, requested_at) VALUES (%s, %s, now())",
+            (owner.user, owner.export),
+        )
+        admin.execute(
+            "INSERT INTO export_chunks (user_id, export_id, number, content)"
+            " VALUES (%s, %s, 0, %s)",
+            (owner.user, owner.export, b"file"),
         )
         admin.execute(
             "INSERT INTO erase_requests (user_id, request_id, requested_at, finished_at)"

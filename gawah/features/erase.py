@@ -126,7 +126,8 @@ async def finish_erase(
             await conn.execute("SELECT DISTINCT entity_id FROM entity_links")
         ).fetchall()
         # No WHERE: row-level security limits these to this owner. The foreign keys
-        # delete the sentences, sources, citations, tasks and switch history.
+        # delete the sentences, sources, citations, tasks, switch history and export files.
+        await conn.execute("DELETE FROM export_jobs")
         await conn.execute("DELETE FROM answers")
         await conn.execute("DELETE FROM memories")
         await conn.execute("DELETE FROM events")

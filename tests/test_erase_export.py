@@ -21,6 +21,20 @@ from tests.conftest import (
 )
 
 
+def pause_uploads(monkeypatch: pytest.MonkeyPatch) -> tuple[asyncio.Event, asyncio.Event]:
+    """Uploads stop with everything written. Only the last check and the commit are left."""
+    paused, may_continue = asyncio.Event(), asyncio.Event()
+    real_check = capture.final_check
+
+    async def wait_then_check(conn: db.Connection, erase_epoch: int) -> None:
+        paused.set()
+        await may_continue.wait()
+        await real_check(conn, erase_epoch)
+
+    monkeypatch.setattr(capture, "final_check", wait_then_check)
+    return paused, may_continue
+
+
 @pytest.mark.parametrize("request_in_progress", ["upload", "registration"])
 async def test_erase_beats_in_flight_upload(
     app_connection_string: str,
@@ -29,7 +43,6 @@ async def test_erase_beats_in_flight_upload(
     monkeypatch: pytest.MonkeyPatch,
     request_in_progress: str,
 ) -> None:
-    paused, may_continue = asyncio.Event(), asyncio.Event()
     async with asyncio.timeout(20), running_app(app_connection_string) as client:
         owner = await sign_up(client, new_email())
         wearable = await register_device(client, owner)
@@ -37,15 +50,7 @@ async def test_erase_beats_in_flight_upload(
         erase_body = {"requestId": str(uuid4()), "password": PASSWORD}
 
         if request_in_progress == "upload":
-            # Everything is written. Only the last check and the commit are left.
-            real_check = capture.final_check
-
-            async def wait_then_check(conn: db.Connection, erase_epoch: int) -> None:
-                paused.set()
-                await may_continue.wait()
-                await real_check(conn, erase_epoch)
-
-            monkeypatch.setattr(capture, "final_check", wait_then_check)
+            paused, may_continue = pause_uploads(monkeypatch)
             running = asyncio.create_task(wearable.upload(make_event("e-1", text="A wombat.")))
             await paused.wait()
             erasing = asyncio.create_task(
@@ -58,6 +63,7 @@ async def test_erase_beats_in_flight_upload(
             erased = await erasing
         else:
             # Signed in before the erase, but it only reaches the database afterwards.
+            paused, may_continue = asyncio.Event(), asyncio.Event()
             real_register = device.register
 
             async def wait_then_register(
@@ -132,6 +138,43 @@ def test_export_sequence_has_cache_one(admin: SyncConnection) -> None:
     assert row.fetchone() == (1,)
 
 
+async def test_export_cutoff(
+    app_connection_string: str,
+    admin: SyncConnection,
+    pool: db.Pool,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    async with asyncio.timeout(20), running_app(app_connection_string) as client:
+        owner = await sign_up(client, new_email())
+        wearable = await register_device(client, owner)
+        await wearable.switch("on", 0)
+
+        def events_in(export: dict[str, str]) -> list[str]:
+            rows = admin.execute(
+                "SELECT event_id FROM events JOIN export_jobs USING (user_id)"
+                " WHERE export_jobs.id = %s AND events.record_no < cutoff",
+                (export["exportId"],),
+            )
+            return [event_id for (event_id,) in rows]
+
+        paused, may_continue = pause_uploads(monkeypatch)
+        uploading = asyncio.create_task(wearable.upload(make_event("before")))
+        await paused.wait()
+        starting = asyncio.create_task(client.post("/v1/exports", headers=owner))
+        while not starting.done() and not await someone_is_waiting(pool):
+            pass
+        assert not starting.done(), "the export did not wait for the running upload"
+        may_continue.set()
+        await uploading
+        export = (await starting).json()
+        assert events_in(export) == ["before"]
+        await wearable.upload(make_event("after"))
+        assert events_in(export) == ["before"]
+
+        # Asking again while it is active gives the same export.
+        assert (await client.post("/v1/exports", headers=owner)).json() == export
+
+
 async def test_erased_event_stops_citation(
     app_connection_string: str, admin: SyncConnection
 ) -> None:
@@ -197,6 +240,7 @@ async def test_audit_is_content_free(app_connection_string: str, admin: SyncConn
         asked = await client.post("/v1/questions", json=question, headers=owner)
         assert asked.json()["status"] == "ANSWERED"
         assert len(find_word(admin, "quokka")) >= 3
+        export = (await client.post("/v1/exports", headers=owner)).json()
 
         request = {"requestId": str(uuid4()), "password": "wrong password"}
         refused = await client.post("/v1/erasures", json=request, headers=owner)
@@ -212,6 +256,8 @@ async def test_audit_is_content_free(app_connection_string: str, admin: SyncConn
             "answers": 1,
         }
         assert find_word(admin, "quokka") == []
+        gone = await client.get(f"/v1/exports/{export['exportId']}", headers=owner)
+        assert gone.status_code == 404
         # The old device is gone, and the account still works.
         assert (await wearable.upload(make_event("e-2"))).status_code == 401
         assert (await client.get("/v1/devices", headers=owner)).json() == {"devices": []}

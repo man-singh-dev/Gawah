@@ -37,6 +37,8 @@ OWNER_ENDPOINTS = {
     ("GET", "/v1/audit"),
     ("POST", "/v1/erasures"),
     ("GET", "/v1/erasures/{request_id}"),
+    ("POST", "/v1/exports"),
+    ("GET", "/v1/exports/{export_id}"),
 }
 DEVICE_ENDPOINTS = {("PUT", "/v1/devices/{device_id}/switch"), ("POST", "/v1/events:batch")}
 
@@ -72,12 +74,14 @@ async def test_tenant_isolation(app_connection_string: str, admin: SyncConnectio
             (asha_email,),
         ).fetchone()
         assert request is not None
+        export = (await client.post("/v1/exports", headers=asha)).json()
         for method, template in OWNER_ENDPOINTS:
             path = template.format(
                 device_id=asha_device.id,
                 question_id=question_id,
                 event_id=asha_events[0]["eventId"],
                 request_id=request[0],
+                export_id=export["exportId"],
             )
             for headers in ({}, {"Authorization": "Bearer wrong"}, {"Authorization": PASSWORD}):
                 reply = await client.request(method, path, headers=headers)
