@@ -1,11 +1,12 @@
-"""Run with: python -m gawah setup, migrate or api."""
+"""Run with: python -m gawah setup, migrate, api or worker."""
 
+import asyncio
 import logging
 import sys
 
 import uvicorn
 
-from gawah import db, setup
+from gawah import db, setup, worker
 
 
 def main() -> None:
@@ -26,8 +27,10 @@ def main() -> None:
                 port=8080,
                 access_log=False,
             )
+        case ["worker"]:
+            asyncio.run(worker.run())
         case _:
-            sys.exit("usage: python -m gawah setup|migrate|api")
+            sys.exit("usage: python -m gawah setup|migrate|api|worker")
 
 
 if __name__ == "__main__":
