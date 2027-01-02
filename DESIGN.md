@@ -26,6 +26,7 @@ Needs Docker with Compose.
 docker compose up --build            # the one setup command: app on http://localhost:8080
 docker compose run --rm app seed     # two users, devices, events
 docker compose run --rm test         # all tests, against a real PostgreSQL
+docker compose run --rm verify-audit # checks that no erase receipt was changed or removed
 ```
 
 On first start, a small setup container creates random keys and database passwords in a Docker volume. Nothing secret is in the repository, and there are no default passwords. Deleting that volume makes every registered device invalid.
@@ -39,6 +40,27 @@ Each seed run creates new users, because an erased owner correctly refuses old e
 | Asha, 31 Oct, 14 Nov and 30 Nov: "I need to stretch." | Not a repeat: those dates span 31 calendar days |
 | Asha, 21 Dec: "I will call Ravi about the flat.", sent last | A late event lands in its correct place |
 | Bilal: "I decided to lend Ravi the camera." | Both users mention Ravi. Asha asking about a camera gets "no support" |
+
+### What is built
+
+| Part | What it does | Where |
+|---|---|---|
+| Accounts | Sign up, log in, log out, login limits | `features/account.py`, `security.py` |
+| Wearables | Register, signed requests, new secret, revoke, on/off switch | `features/device.py` |
+| Uploads | Batches, duplicates, conflicts, limits, refusals | `features/capture.py`, `body.py` |
+| Memories | Decisions, intentions and repeats, each with its source | `rules/memory.py`, `features/memory.py` |
+| Questions | Dates, words, cited answers, "no support" | `rules/question.py`, `rules/time.py`, `rules/answer.py`, `features/recall.py` |
+| Erase | One event or everything, finished by the worker after a crash | `features/erase.py` |
+| Export | A ZIP with a fixed cutoff, deleted after 24 hours | `features/export.py` |
+| Audit | Chained receipts, and codes kept outside the database | `features/audit.py` |
+| Locks and transactions | The owner fence from section 3 | `fence.py`, `db.py` |
+| Worker | Unfinished erases, memories, exports, expired exports | `worker.py` |
+| Web page | All of the above, and a demo wearable | `web/` |
+| Setup, demo data | Random keys and passwords, two demo users | `setup.py`, `seed.py` |
+
+The database has 18 migrations. The tests make 83 checks, because some tests run once per case.
+
+**Not built:** linking names between users (section 5), load tests (section 10), a list of all memories, and anything that handles sound. The wearable's text arrives ready-made.
 
 ## 2. Architecture
 
@@ -54,6 +76,7 @@ flowchart LR
   end
   A -->|one transaction| P[(PostgreSQL<br/>data, jobs, export files)]
   K --> P
+  J -->|one code per erase| F[(File outside<br/>the database)]
 ```
 
 An event is acknowledged only after it is committed. Because resending is harmless, any failure before that point has the same cure: the device sends it again.
@@ -70,17 +93,53 @@ We keep the best part of each rejected option. From queues: retries and work tha
 
 ### Technology
 
-| Choice | Why |
-|---|---|
-| Python 3.14 | Short, readable code, and the best fit for later speech and language features |
-| FastAPI, Pydantic, Uvicorn | Small async web layer. Several defaults must be changed, see below |
-| PostgreSQL 18 (18.4 or later) | Row-level security, advisory locks, deferred constraints, text search. 18.4 fixes a bug with deferred foreign keys |
-| `psycopg` 3 with its async pool and plain SQL, no ORM | Lock order and statement order matter here, so they must be visible |
-| Numbered SQL files and a small runner | Migrations stay plain SQL and easy to explain |
-| `argon2-cffi`, `pytest` | Password hashing, tests on a real database |
-| Plain HTML, CSS and JavaScript modules | No build step, served from the same origin |
+We asked three questions about each tool. Does it help keep a promise? Does it add another place where erased words could stay? Can one person explain it?
 
-**Why not Java:** it is faster and has stronger types, but it needs more code and framework knowledge. The hard guarantees live in PostgreSQL and are the same in either language. Python's cost is lower throughput per process, met by running more processes.
+| Need | Chosen | Why | Not chosen, and why |
+|---|---|---|---|
+| Language | Python 3.14, with type hints checked by `mypy --strict` | Short, readable code, and a good fit for later speech and language features | Java: faster and with stronger types, but more code. The hard guarantees live in PostgreSQL either way |
+| Web layer | FastAPI, Pydantic, Uvicorn | Small and async, so requests that wait for a lock do not block others. Checks input types. Several defaults must be changed, see below | Django: its ORM, admin and sessions are parts we would not use |
+| Database | PostgreSQL 18.7 | See "How the database was chosen" | See there |
+| Database access | `psycopg` 3 with its async pool and plain SQL | Lock order and statement order matter here, so they must be visible | An ORM: it decides when SQL runs, and hides it |
+| Database changes | Numbered SQL files and a small runner | They stay plain SQL and easy to explain | A migration tool: most of ours is policies, triggers and functions, which we would write as SQL anyway |
+| Background work | A worker that reads jobs from PostgreSQL | A job is saved or erased in the same transaction as its data | Redis, Celery or Kafka: a second store that could keep erased words |
+| Passwords | Argon2id from `argon2-cffi` | Slow and uses a lot of memory on purpose, so guessing is expensive | SHA-256: made to be fast, which helps an attacker. We use it only for long random tokens |
+| Login | Random tokens, stored as a hash | Logout works at once | JWT: stays valid until it expires |
+| Wearable requests | HMAC-SHA256 signatures | The secret is never sent, and a changed request is refused | Sending the secret each time: one captured request would be enough to pretend to be the wearable |
+| Answers | Fixed rules and stored quotes | The same question gives the same answer, with a source | A language model: it can invent a memory, and would be another system that sees private words |
+| Web page | Plain HTML, CSS and JavaScript modules | No build step, no outside code in a page that shows private words | React or similar: too much for one page |
+| Running it | Docker Compose | One command starts everything, with the same PostgreSQL for tests | Kubernetes: nothing here needs more than one computer |
+| Packages | `uv` with a lock file | Every computer gets exactly the same versions | `pip` with loose versions: a later install could differ |
+| Tests | `pytest` on a real PostgreSQL | Locks and row-level security cannot be tested any other way | SQLite or a fake database: would pass without proving anything |
+
+**Main cost:** Python handles fewer requests per process. The answer is to run more processes, which works because no lock lives in Python. The demo runs one API process and one worker.
+
+### How the database was chosen
+
+The promises decided it. Each one needs something from the database:
+
+| Promise | What the database must do | PostgreSQL feature we use |
+|---|---|---|
+| Nobody sees another owner's words | Filter rows even if our code forgets | Forced row-level security on all 18 owner tables |
+| No memory without a source | Check at the end of the transaction, when both rows exist | Deferred constraint triggers |
+| An erased quote leaves every answer | Delete what depends on it | Foreign keys with `ON DELETE CASCADE` |
+| No upload survives an erase | Make them wait for each other, across processes | Advisory locks that end with the transaction |
+| The same event is stored once | Refuse a second copy, even at the same moment | Unique key with `ON CONFLICT DO NOTHING` |
+| Erase removes everything together | Hold data, jobs and export files | One transaction over all tables, files included |
+| Questions find other forms of a word | Search by word stem | Built-in text search |
+
+| Rejected | The reason |
+|---|---|
+| MySQL | No built-in row-level security and no deferred constraints, so two promises would depend on our Python code |
+| SQLite | One writer at a time for the whole file, and no row-level security |
+| MongoDB | No foreign keys, so nothing in the database would stop a citation without its source |
+| A vector database | It finds the *nearest* text, even when nothing really matches, and we prefer "no support". It is also another copy of private words to erase |
+| A graph database | Our links are only two steps long: answer, memory, event. Ordinary foreign keys do that, and a second store makes erase harder |
+| A separate search engine | Another copy of private words to erase |
+
+**Cost:** one point of failure, and a limit on writes. Section 10 says what to do when that limit is reached. Version 18.4 or later is needed, because 18.4 fixes a bug with deferred foreign keys.
+
+Text search has no index of its own yet. It reads only the signed-in owner's memories, which is fine for the demo. Large accounts are not measured.
 
 ### Python and FastAPI traps
 
@@ -96,7 +155,7 @@ Each of these was seen in a small test, not assumed.
 | A broken surrogate crashes on encoding, NUL fails in `psycopg` | `500` instead of a clear error | Check text before it reaches the database |
 | Password hashing inside an async function blocked everything for about 130 ms | A few logins freeze all uploads | `asyncio.to_thread`, with a limit on how many run together |
 
-Two more rules: each kind of work has its own `asyncio.Semaphore`, so uploads cannot use every database connection. No lock lives in Python memory, because Uvicorn runs several processes.
+Two more rules. Each process has 10 database connections, and uploads may use 6 of them and questions 3, so a login or an erase can still get one. At most 4 passwords are checked at once. And no lock that protects data lives in Python memory, because the API and the worker are separate processes.
 
 ## 3. The owner fence
 
@@ -152,7 +211,7 @@ Five details make it correct:
 | Code forgets a user filter | Code review; database policy | Row-level security, forced | Returns zero rows, not someone's life |
 | Disk or server loss | Backups; replica | Synchronous replica in production | The demo runs one node and does not survive this |
 
-Retries use exponential backoff with full jitter, from 1 second up to 5 minutes, so devices do not all return at once.
+A real wearable should wait longer after each failed try, from 1 second up to 5 minutes, with a random part so that devices do not all return at once. The demo page does not resend by itself: it shows what was not confirmed and a button to send it again.
 
 ## 5. Decisions the brief left open
 
@@ -236,7 +295,7 @@ Strict matching misses some paraphrases. For a memory aid, a missed answer is be
 
 ### Shared people and places
 
-**Not built.** We chose the fallback from section 12 C: nothing is linked between users, so nothing can leak. The tables and their rules exist, but the app never writes to them. This is how linking would work:
+**Not built.** Nothing is linked between users, so nothing can leak this way. Section 12 C has the reasons. The tables `entities` and `entity_links` exist from the first migration and are always empty: no code adds a row. The erase code still clears them, so it would be ready. This is how linking would work:
 
 - The shared `entities` row holds only a keyed hash of the normalised name. The readable name stays in each owner's own rows.
 - A link means "same spelling", never "same person".
@@ -268,7 +327,46 @@ The account itself remains so the owner can read the receipt. The audit entry ho
 
 ## 6. Data model
 
-Every owner table starts its primary key with `user_id`, and its foreign keys include it. A row cannot point at another user's row.
+Every owner table starts its primary key with `user_id`, and its foreign keys include it. A row cannot point at another user's row. The one exception is `erase_audit`, where all owners share one numbered chain.
+
+```mermaid
+erDiagram
+  users ||--|| owner_state : "has"
+  users ||--o{ devices : "registers"
+  devices ||--o{ switch_reports : "reports"
+  devices ||--o{ events : "sends"
+  events ||--o{ event_phrases : "is split into"
+  events ||--o{ memory_sources : "is the witness in"
+  memories ||--|{ memory_sources : "needs at least one"
+  memory_sources ||--o{ answer_citations : "is cited by"
+  answers ||--o{ answer_citations : "cites"
+  users ||--o{ export_jobs : "starts"
+  export_jobs ||--o{ export_chunks : "is stored in"
+  users ||--o{ erase_requests : "asks for"
+```
+
+Follow one erased event through the picture: its `memory_sources` rows go, then the `answer_citations` that used them. The app recomputes or removes the memory in the same transaction.
+
+### How the tables were chosen
+
+We gave something its own table when it has its own lifetime or its own rule.
+
+| Choice | Why | The simpler way, and what it breaks |
+|---|---|---|
+| `events` keep the original words, and nothing else repeats them as a quote | One place to erase | A copy of the quote in each memory: an erase could miss one |
+| `event_phrases` separate from `events` | One event can hold several sentences, and a repeat is counted per sentence | One text column: a repeat inside a longer event is missed |
+| `memory_sources` between memories and events | A repeat has three or more sources, and one event can support several memories | One `event_id` on the memory: a repeat could cite only one day |
+| `answer_citations` point to `memory_sources`, not to events | A citation cannot outlive the link that justified it | Pointing to the event: an answer could cite a memory that no longer uses it |
+| `answers` hold no answer text | The sentence is written again each time it is opened | Saved text: the erased quote stays inside it |
+| `switch_reports` keep the history | We must know if the switch was off when an event was *captured* | Only the current state: words from an off period get in later |
+| `owner_state` separate from `users` | The app may read and change it, but may never read `users` | One table: the app role could read password hashes |
+| `erased_event_keys` hold only a hash | A resent event stays erased | Keeping the event ID or the row: something of the erased event remains readable |
+| `export_chunks` in the database | An erase removes the file in the same transaction | A file on disk: it can be left behind after a crash |
+| `erase_audit` has only numbers, times and hashes | The receipt cannot hold private words | A text column: sooner or later somebody writes words into it |
+
+`event_phrases` does hold a normalised copy of each sentence for searching. It is deleted together with its event.
+
+### All tables
 
 | Table | Purpose |
 |---|---|
@@ -280,7 +378,8 @@ Every owner table starts its primary key with `user_id`, and its foreign keys in
 | `derive_tasks` | Work waiting for the worker |
 | `memories`, `memory_sources` | Derived memories and their witnesses |
 | `answers`, `answer_citations` | Question and citations, no answer text |
-| `entities`, `entity_links` | Shared hash, private link. Not used, see section 5 |
+| `entities`, `entity_links` | Shared hash, private link. Always empty, see section 5 |
+| `schema_migrations` | Which migrations have run |
 | `export_jobs`, `export_chunks` | Status, lease, cutoff, file |
 | `erase_requests`, `erase_audit` | Progress, and the content-free, chained receipt |
 
@@ -290,7 +389,7 @@ The API uses random public IDs. Internal row numbers, the export cutoff and the 
 
 - Deferred triggers reject a memory with no source when the transaction commits.
 - A citation references `memory_sources`, so it disappears with its source.
-- Row-level security is **forced** on owner tables. The app connects as a role that cannot bypass it.
+- Row-level security is **forced** on owner tables. The app connects as a role that cannot bypass it. `users` has no such policy, because the app role may only add a user there. Reading a login goes through a function.
 - Shared-entity cleanup runs in a `SECURITY DEFINER` function. Under row-level security, the app cannot see other owners' links and would wrongly think an entity is unused.
 
 ## 7. API
@@ -347,6 +446,7 @@ The look comes from a **court transcript**: numbered lines, wide margins and exh
 - **Colour:** paper `#F3F1E7`, ink `#1E2A2F`, ruled line `#C9CDBF`, stamp red `#A8321F` for erase and switch-off only, file green `#2F6B4F` for switch-on.
 - **Type:** a typewriter face for quoted words, a plain sans serif for everything else. You can always tell the owner's words from ours. Fonts are self-hosted.
 - **The switch** is the largest control on the page and states the result: "Off. Chronis cannot record."
+- **Layout:** each part lies on its own light sheet. Example questions can be selected, and "Erase everything" has a red top edge.
 - **Phone:** witnesses move below the answer.
 
 | Action | While waiting | If it fails |
@@ -480,7 +580,7 @@ A small set on purpose: one test for each loophole or decision in README.md, plu
 
 ### C. Leakage through shared entities
 
-**Chosen:** no shared entities. Nothing is linked between users. Two users who both mention Ravi have nothing in common in the database, and "What did I promise Ravi?" still works, because it searches the owner's own words.
+**Chosen:** no shared entities. The brief says entities "can be linked", so this is allowed. Nothing is linked between users. Two users who both mention Ravi have nothing in common in the database, and "What did I promise Ravi?" still works, because it searches the owner's own words.
 
 **If we add linking later:** the shared row is a keyed hash with no readable name. Links are private. No ID, count or "shared" flag leaves the server.
 
@@ -601,6 +701,22 @@ In the last column, *test* means an automated test checks it on every run, and *
 | Account kept after erase | Owner can read the receipt | Email and password hash remain |
 | Exports in the database | Erase removes them in one transaction | Larger database |
 | Global audit chain | Any edit is visible | Erases wait briefly for each other |
+
+### Decisions taken while building
+
+The plan did not answer these, or answered them differently.
+
+| Question | Decision | Why |
+|---|---|---|
+| Can a new wearable upload words from before it was registered? | Yes, unless another wearable of the same owner was off at that moment | Otherwise registering a second one bypasses the off switch |
+| How do we index long sentences? | Index a 32-byte hash | PostgreSQL limits the size of an index entry, and valid text can be larger |
+| How much of the audit chain is kept outside the database? | One line for every entry, not only the newest | With only the newest, a deleted entry could be replaced by the next erase |
+| Who may check the whole audit? | A separate container, run by hand | It needs the postgres password, which the app must not have |
+| Where does the page keep the login token? | In memory only | Nothing private stays in the browser after a reload |
+| What if one kind of background job keeps failing? | Each kind runs and fails on its own | A stuck erase must not stop everybody's memories |
+| Do we trust `X-Forwarded-For` for login limits? | No | Anyone can send a fake one |
+| Which date phrases do we support? | Only those with one clear meaning. The rest are listed in section 5 | A wrong date gives a wrong memory |
+| Should names be linked between users? | No | Little use for owners, and a new way to leak |
 
 **Accepted leaks:** sign-up reveals that an email is registered, because there is no email step. If names were linked, using a name that someone else already used could be faster by a tiny amount. That is one reason we left linking out.
 
