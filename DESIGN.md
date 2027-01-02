@@ -364,6 +364,7 @@ The page also acts as the demo wearable and signs requests with the browser's We
 - Only the health endpoint is exposed. FastAPI's `/docs`, `/redoc` and `/openapi.json` are turned off outside development.
 - The demo uses HTTP on localhost. Anything else needs TLS.
 - Login is rate-limited per 15 minutes: 10 attempts per email and 50 per address. Sign-ups count towards the address limit. Someone can use this to lock an owner out of login for up to 15 minutes.
+- **Known limit: in Docker, all visitors share one address.** Measured on Docker Desktop, requests from the computer itself and from another container both arrived as `172.17.0.1`, Docker's own gateway. So everybody shares the 50 attempts. The limit per email still works, because it does not use the address. We do not read `X-Forwarded-For`, because anyone can send a fake one and look like a new visitor each time. A real deployment needs its own proxy that sets the address, and the app must trust that header only from that proxy.
 - **Bystanders:** the owner's words may still mention other people. Gawah stores no voiceprint, speaker label or profile, but it cannot remove a name the owner said.
 - **Backups:** the demo keeps none. In production, erased rows remain in backups until those expire, so retention must be short and erases must be replayed after any restore.
 - **Downloaded exports** are outside our control.
