@@ -248,7 +248,7 @@ Strict matching misses some paraphrases. For a memory aid, a missed answer is be
 2. **Commit at once:** raise the erase epoch, mark the devices revoked and store the erase request.
 3. Take the exclusive lock. Delete every owner row in section 6 except `users`, `sessions`, `owner_state`, `erase_requests` and `erase_audit`. Remove shared entities that nobody references. Record the erase time. Write the audit entry. Commit.
 
-An upload already running either sees the revocation and gets `401`, or committed first and is deleted in step 3. While an erase is pending, everything except login, logout and the erase itself returns `409 ERASE_IN_PROGRESS`.
+An upload already running is either refused with `409`, or committed first and is deleted in step 3. Once the erase is done, its device gets `401`. While an erase is pending, everything except login, logout and the erase itself returns `409 ERASE_IN_PROGRESS`.
 
 The account itself remains so the owner can read the receipt. The audit entry holds the user, the time and counts, plus the sequence number and hashes that make tampering visible. The counts are integer columns, so the table has no place to put text.
 
@@ -436,9 +436,8 @@ A small set on purpose: one test for each loophole or decision in README.md, plu
 
 **`test_erase_export.py`**
 
-- [x] `test_upload_notices_an_erase_it_waited_for`: goes when `test_erase_beats_in_flight_upload` passes
-- [ ] `test_erase_beats_in_flight_upload`: an upload or device registration paused before commit is refused, and no row is left
-- [ ] `test_erase_survives_crash`: killed between the two steps, the worker finishes
+- [x] `test_erase_beats_in_flight_upload`: an upload paused before commit, or a registration that started before the erase, is refused, and no row is left
+- [x] `test_erase_survives_crash`: killed between the two steps, the worker finishes
 - [ ] `test_erased_event_stops_citation`: memory, citation and old export all go
 - [x] `test_export_sequence_has_cache_one`: goes when `test_export_cutoff` passes
 - [ ] `test_export_cutoff`: an event sent after the start is absent, even if the worker runs later

@@ -1,14 +1,15 @@
 """Erase, export and the locks that order them against uploads."""
 
 import asyncio
-from uuid import uuid4
+from datetime import UTC, datetime, timedelta
+from uuid import UUID, uuid4
 
 import pytest
 
-from gawah import db
+from gawah import db, worker
+from gawah.features import account, capture, device, erase
 from tests.conftest import (
     PASSWORD,
-    Owner,
     SyncConnection,
     find_word,
     make_event,
@@ -20,20 +21,109 @@ from tests.conftest import (
 )
 
 
-async def test_upload_notices_an_erase_it_waited_for(pool: db.Pool, asha: Owner) -> None:
-    async def upload() -> None:
-        async with db.owner_transaction(pool, asha.user, erase_epoch=0):
-            pass
+@pytest.mark.parametrize("request_in_progress", ["upload", "registration"])
+async def test_erase_beats_in_flight_upload(
+    app_connection_string: str,
+    admin: SyncConnection,
+    pool: db.Pool,
+    monkeypatch: pytest.MonkeyPatch,
+    request_in_progress: str,
+) -> None:
+    paused, may_continue = asyncio.Event(), asyncio.Event()
+    async with asyncio.timeout(20), running_app(app_connection_string) as client:
+        owner = await sign_up(client, new_email())
+        wearable = await register_device(client, owner)
+        await wearable.switch("on", 0)
+        erase_body = {"requestId": str(uuid4()), "password": PASSWORD}
 
-    async with asyncio.timeout(10):
-        async with db.owner_transaction(pool, asha.user, erase_epoch=0, alone=True) as erase:
-            await erase.execute("UPDATE owner_state SET erase_epoch = erase_epoch + 1")
-            upload_task = asyncio.create_task(upload())
-            # Commit the erase only once the upload is stuck behind it, or already through.
-            while not upload_task.done() and not await someone_is_waiting(pool):
+        if request_in_progress == "upload":
+            # Everything is written. Only the last check and the commit are left.
+            real_check = capture.final_check
+
+            async def wait_then_check(conn: db.Connection, erase_epoch: int) -> None:
+                paused.set()
+                await may_continue.wait()
+                await real_check(conn, erase_epoch)
+
+            monkeypatch.setattr(capture, "final_check", wait_then_check)
+            running = asyncio.create_task(wearable.upload(make_event("e-1", text="A wombat.")))
+            await paused.wait()
+            erasing = asyncio.create_task(
+                client.post("/v1/erasures", json=erase_body, headers=owner)
+            )
+            while not erasing.done() and not await someone_is_waiting(pool):
                 pass
-        with pytest.raises(db.EraseStarted):
-            await upload_task
+            assert not erasing.done(), "the erase did not wait for the running upload"
+            may_continue.set()
+            erased = await erasing
+        else:
+            # Signed in before the erase, but it only reaches the database afterwards.
+            real_register = device.register
+
+            async def wait_then_register(
+                pool: db.Pool, signed_in: account.SignedInOwner, now: datetime
+            ) -> UUID:
+                paused.set()
+                await may_continue.wait()
+                return await real_register(pool, signed_in, now)
+
+            monkeypatch.setattr(device, "register", wait_then_register)
+            running = asyncio.create_task(client.post("/v1/devices", headers=owner))
+            await paused.wait()
+            erased = await client.post("/v1/erasures", json=erase_body, headers=owner)
+            may_continue.set()
+
+        reply = await running
+        assert (reply.status_code, reply.json()["code"]) == (409, "ERASE_IN_PROGRESS")
+        assert erased.json()["status"] == "DONE"
+        assert (await client.get("/v1/devices", headers=owner)).json() == {"devices": []}
+    assert find_word(admin, "wombat") == []
+
+
+async def test_erase_survives_crash(
+    app_connection_string: str,
+    admin: SyncConnection,
+    pool: db.Pool,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    async def crash(*_: object) -> None:
+        raise RuntimeError("the app died here")
+
+    async with running_app(app_connection_string) as client:
+        email = new_email()
+        owner = await sign_up(client, email)
+        wearable = await register_device(client, owner)
+        await wearable.switch("on", 0)
+        await wearable.upload(make_event("e-1", text="I decided to feed the axolotl."))
+        erase_body = {"requestId": str(uuid4()), "password": PASSWORD}
+        status_path = f"/v1/erasures/{erase_body['requestId']}"
+        with monkeypatch.context() as patch:
+            patch.setattr(erase, "finish_erase", crash)
+            died = await client.post("/v1/erasures", json=erase_body, headers=owner)
+        assert died.status_code == 500
+        assert (await client.get(status_path, headers=owner)).json()["status"] == "PENDING"
+
+        # Half done: the words are still there, but nobody can use or add any.
+        assert find_word(admin, "axolotl") != []
+        blocked = await client.get("/v1/events", headers=owner)
+        assert (blocked.status_code, blocked.json()["code"]) == (409, "ERASE_IN_PROGRESS")
+        refused = await wearable.upload(make_event("e-2"))
+        assert (refused.status_code, refused.json()["code"]) == (409, "ERASE_IN_PROGRESS")
+        login = await client.post("/v1/login", json={"email": email, "password": PASSWORD})
+        assert login.status_code == 200
+
+        audit_key = db.read_secret("audit_key")
+        assert not await worker.finish_late_erase(pool, audit_key, datetime.now(UTC))
+        in_a_minute = datetime.now(UTC) + timedelta(minutes=1)
+        assert await worker.finish_late_erase(pool, audit_key, in_a_minute)
+        assert not await worker.finish_late_erase(pool, audit_key, in_a_minute)
+
+        done = (await client.get(status_path, headers=owner)).json()
+        assert (done["status"], done["receipt"]["events"]) == ("DONE", 1)
+        assert (await wearable.upload(make_event("e-2"))).status_code == 401
+        assert find_word(admin, "axolotl") == []
+        receipts = (await client.get("/v1/audit", headers=owner)).json()["receipts"]
+        assert receipts == [done["receipt"]]
 
 
 def test_export_sequence_has_cache_one(admin: SyncConnection) -> None:
@@ -47,11 +137,11 @@ async def test_erased_event_stops_citation(
 ) -> None:
     async with running_app(app_connection_string) as client:
         owner = await sign_up(client, new_email())
-        device = await register_device(client, owner)
-        await device.switch("on", 0)
+        wearable = await register_device(client, owner)
+        await wearable.switch("on", 0)
         said = {day: "Drink more water." for day in (1, 15, 16, 30)}
         said[20] = "I decided to buy the zebrafish."
-        await device.upload(
+        await wearable.upload(
             *(
                 make_event(f"day-{day}", capturedAt=f"2025-12-{day:02}T10:00:00Z", text=text)
                 for day, text in said.items()
@@ -72,7 +162,7 @@ async def test_erased_event_stops_citation(
             reopened = (await client.get(path, headers=owner)).json()
             return reopened["status"], len(reopened["citations"])
 
-        async def erase(day: str) -> None:
+        async def erase_day(day: str) -> None:
             reply = await client.delete(f"/v1/events/{event_on[day]}", headers=owner)
             assert reply.status_code == 204
 
@@ -80,15 +170,15 @@ async def test_erased_event_stops_citation(
         assert await what_is_left(decision) == ("ANSWERED", 1)
         assert await what_is_left(habit) == ("ANSWERED", 4)
         # Four days drop to three: still a habit, with one witness fewer.
-        await erase("16")
+        await erase_day("16")
         assert await what_is_left(habit) == ("ANSWERED", 3)
         # Three drop to two: no habit any more, although two events are left.
-        await erase("15")
+        await erase_day("15")
         assert await what_is_left(habit) == ("EVIDENCE_ERASED", 0)
         assert (await ask("What do I keep saying?"))["status"] == "NO_SUPPORT"
 
         assert "events" in find_word(admin, "zebrafish")
-        await erase("20")
+        await erase_day("20")
         assert await what_is_left(decision) == ("EVIDENCE_ERASED", 0)
         assert (await ask("What did I decide?"))["status"] == "NO_SUPPORT"
         assert find_word(admin, "zebrafish") == []
@@ -100,9 +190,9 @@ async def test_erased_event_stops_citation(
 async def test_audit_is_content_free(app_connection_string: str, admin: SyncConnection) -> None:
     async with running_app(app_connection_string) as client:
         owner = await sign_up(client, new_email())
-        device = await register_device(client, owner)
-        await device.switch("on", 0)
-        await device.upload(make_event("e-quokka", text="I decided to visit the quokka."))
+        wearable = await register_device(client, owner)
+        await wearable.switch("on", 0)
+        await wearable.upload(make_event("e-quokka", text="I decided to visit the quokka."))
         question = {"text": "What about the quokka?", "askedAt": "2026-06-02T10:00:00+05:30"}
         asked = await client.post("/v1/questions", json=question, headers=owner)
         assert asked.json()["status"] == "ANSWERED"
@@ -123,5 +213,5 @@ async def test_audit_is_content_free(app_connection_string: str, admin: SyncConn
         }
         assert find_word(admin, "quokka") == []
         # The old device is gone, and the account still works.
-        assert (await device.upload(make_event("e-2"))).status_code == 401
+        assert (await wearable.upload(make_event("e-2"))).status_code == 401
         assert (await client.get("/v1/devices", headers=owner)).json() == {"devices": []}

@@ -1,16 +1,20 @@
-"""Background work. For now it builds memories. Exports and unfinished erases come later."""
+"""Background work: finishes interrupted erases and builds memories. Exports come later."""
 
 import asyncio
 import logging
 import signal
+from datetime import UTC, datetime, timedelta
 from uuid import UUID
 
 from gawah import db
+from gawah.features import erase
 from gawah.features.memory import derive_waiting
 
 log = logging.getLogger("gawah")
 
 IDLE_SECONDS = 1
+# The app normally finishes an erase itself, so give it time first.
+ERASE_IS_LATE = timedelta(seconds=10)
 
 
 async def next_owner(pool: db.Pool, after: UUID) -> tuple[UUID, int] | None:
@@ -21,9 +25,28 @@ async def next_owner(pool: db.Pool, after: UUID) -> tuple[UUID, int] | None:
     return None if found is None else (found[0], found[1])
 
 
-async def work(pool: db.Pool, stop: asyncio.Event) -> None:
+async def finish_late_erase(pool: db.Pool, audit_key: str, now: datetime) -> bool:
+    """Completes one erase that was saved but never finished. Returns False if there is none."""
+    async with pool.connection() as conn:
+        found = await (
+            await conn.execute("SELECT * FROM next_unfinished_erase(%s)", (now - ERASE_IS_LATE,))
+        ).fetchone()
+    if found is None:
+        return False
+    owner_id, request_id = found
+    await erase.finish_erase(pool, audit_key, owner_id, request_id, now)
+    return True
+
+
+async def work(pool: db.Pool, audit_key: str, stop: asyncio.Event) -> None:
     last_owner = UUID(int=0)
     while not stop.is_set():
+        # On its own, so an erase that keeps failing cannot stop everybody's memories.
+        try:
+            if await finish_late_erase(pool, audit_key, datetime.now(UTC)):
+                continue
+        except Exception as error:
+            log.warning("erase problem: %s", type(error).__name__)
         try:
             found = await next_owner(pool, last_owner)
             if found is not None:
@@ -49,7 +72,7 @@ async def run() -> None:
     await pool.open(wait=False)
     log.info("worker started")
     try:
-        await work(pool, stop)
+        await work(pool, db.read_secret("audit_key"), stop)
     finally:
         await pool.close()
     log.info("worker stopped")
