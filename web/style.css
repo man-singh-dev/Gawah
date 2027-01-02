@@ -82,11 +82,22 @@ textarea { font-family: var(--words); line-height: var(--line); resize: vertical
 button.exhibit { padding: 0 .45rem; border-color: var(--soft-ink); background: none; color: var(--ink); font-size: .85rem; line-height: 1.5; }
 #answer-lines .exhibit { margin-right: .3rem; }
 
+.erase-line { padding: 0 .4rem; border-color: transparent; background: none; color: var(--soft-ink); font-size: .85rem; font-weight: 400; line-height: inherit; }
+.erase-line.asking, .stamp { border-color: var(--stamp-red); background: var(--stamp-red); color: var(--paper); }
+#transcript-title:focus { outline: none; }
+
+#your-data { margin-top: 1rem; padding-top: 1.5rem; border-top: 3px double var(--ink); }
+#your-data > div, #erase-all { max-width: 40rem; margin-bottom: 2.25rem; }
+#your-data h3 { margin-bottom: .4rem; }
+#export-state:not(:empty) { margin-top: .6rem; font-weight: 600; }
+#receipts li { padding: .6rem 0; border-bottom: 1px solid var(--rule); }
+.hash { color: var(--soft-ink); font-size: .8rem; overflow-wrap: anywhere; }
+
 #record .sheet { margin-top: 2rem; }
 #days section { margin-bottom: 2rem; }
 #days h3 { margin-bottom: .5rem; }
 .transcript { counter-reset: line; }
-.transcript li { position: relative; display: grid; grid-template-columns: 3.5rem minmax(0, 1fr); gap: 0 1rem; padding: .45rem .5rem; border-bottom: 1px solid var(--rule); line-height: var(--line); }
+.transcript li { position: relative; display: grid; grid-template-columns: 3.5rem minmax(0, 1fr) auto; gap: 0 1rem; align-items: start; padding: .45rem .5rem; border-bottom: 1px solid var(--rule); line-height: var(--line); }
 .transcript li::before { counter-increment: line; content: counter(line); position: absolute; top: .55rem; left: -4.5rem; width: 2.75rem; color: var(--soft-ink); font-size: .85rem; text-align: right; }
 .transcript time { color: var(--soft-ink); font-size: .9rem; }
 .transcript li:focus { outline: none; }

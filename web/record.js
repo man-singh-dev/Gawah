@@ -1,9 +1,10 @@
 // The owner's record: the transcript, questions, and answers beside their witnesses.
 import { call } from "./api.js";
-import { $, clockOf, dayOf, element, showDay, whileBusy, withOffset } from "./page.js";
+import { $, clockOf, dayOf, element, erased, showDay, whileBusy, withOffset } from "./page.js";
 
 let events = []; // Newest first, as the server sends them.
 let olderThan = null; // Where the next page starts. Null means we have everything.
+let answerId = null; // The question whose answer is on the page.
 
 // --- Transcript
 
@@ -18,7 +19,7 @@ function showTranscript() {
         const line = element("li");
         line.id = `event-${event.eventId}`;
         line.tabIndex = -1; // So a citation can move the keyboard focus here.
-        line.append(element("time", "", clockOf(event.capturedAt)), element("p", "words", event.text));
+        line.append(element("time", "", clockOf(event.capturedAt)), element("p", "words", event.text), eraseButton(event));
         lines.append(line);
       }
       section.append(element("h3", "", showDay(day, "long", "long")), lines);
@@ -27,6 +28,46 @@ function showTranscript() {
   );
   $("nothing-said").hidden = events.length > 0;
   $("older").hidden = olderThan === null;
+}
+
+// The first click asks, the second one erases. Moving away cancels.
+function eraseButton(event) {
+  const button = element("button", "erase-line", "Erase");
+  button.type = "button";
+  button.setAttribute("aria-label", `Erase the line from ${clockOf(event.capturedAt)}`);
+  const ask = (isAsking) => {
+    button.classList.toggle("asking", isAsking);
+    button.textContent = isAsking ? "Erase for good?" : "Erase";
+    if (isAsking) button.removeAttribute("aria-label"); // So the question is read out.
+  };
+  button.addEventListener("blur", () => button.getAttribute("aria-disabled") || ask(false));
+  button.addEventListener("click", () => {
+    if (!button.classList.contains("asking")) return ask(true);
+    return whileBusy(button, "Erasing…", "record-problem", () => eraseLine(event.eventId));
+  });
+  return button;
+}
+
+async function eraseLine(eventId) {
+  try {
+    await call("DELETE", `/v1/events/${eventId}`);
+  } catch (problem) {
+    // Already gone: an earlier try worked, but its answer was lost.
+    if (problem.code !== "NOT_FOUND") throw problem;
+  }
+  events = events.filter((event) => event.eventId !== eventId);
+  // The next page starts after the last line we have, and that may be the one we erased.
+  if (olderThan) olderThan = events.at(-1)?.eventId;
+  if (events.length === 0) await loadTranscript();
+  showTranscript();
+  $("transcript-title").focus({ preventScroll: true });
+  $("notice").textContent = "The line was erased, with every memory that depended on it.";
+  // Take the old answer away first. If the next request fails, the erased words are gone anyway.
+  $("answer").hidden = true;
+  for (const id of ["answer-lines", "witnesses"]) $(id).replaceChildren();
+  // The server writes the answer again from the witnesses that are left.
+  const answerAgain = async () => answerId && showAnswer(await call("GET", `/v1/questions/${answerId}`));
+  await Promise.all([erased(false), answerAgain()]);
 }
 
 async function loadOlder() {
@@ -106,6 +147,7 @@ function showAnswer(reply) {
   const citations = reply.citations.map((citation, place) => ({ ...citation, name: exhibitName(place) }));
   const byMemory = [...Map.groupBy(citations, (citation) => citation.memoryId).values()];
   const lines = reply.answer.split("\n");
+  answerId = reply.questionId;
   $("asked").textContent = reply.question;
   // The server writes one line per memory, in the same order as the citations.
   $("answer-lines").replaceChildren(
@@ -136,6 +178,7 @@ $("ask").addEventListener("submit", (event) => {
 export function clearRecord() {
   events = [];
   olderThan = null;
+  answerId = null;
   showTranscript();
   $("answer").hidden = true;
   $("question").value = "";

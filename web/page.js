@@ -8,6 +8,13 @@ export function onSignedOut(action) {
   whenSignedOut = action;
 }
 
+let afterErase = async () => {};
+export function onErased(action) {
+  afterErase = action;
+}
+// Erased words must also leave the page, wherever they are shown.
+export const erased = (everything) => afterErase(everything);
+
 export function element(tag, className, text) {
   const made = document.createElement(tag);
   if (className) made.className = className;

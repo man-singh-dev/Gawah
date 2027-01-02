@@ -1,7 +1,8 @@
 import { call, setToken } from "./api.js";
-import { $, clockOf, dayOf, element, onSignedOut, showDay, whileBusy, withOffset } from "./page.js";
+import { $, clockOf, dayOf, element, onErased, onSignedOut, showDay, whileBusy, withOffset } from "./page.js";
 import { clearRecord, loadTranscript } from "./record.js";
 import { Wearable } from "./wearable.js";
+import { clearYourData, loadYourData } from "./your-data.js";
 
 const EVENTS_PER_BATCH = 200;
 const RESULTS = {
@@ -29,6 +30,7 @@ function signOut(message) {
   showSentLines();
   showWearable();
   clearRecord();
+  clearYourData();
   for (const id of ["signed-in", "account"]) $(id).hidden = true;
   $("signed-out").hidden = false;
   $("password").value = "";
@@ -37,6 +39,18 @@ function signOut(message) {
 }
 
 onSignedOut(() => signOut("You were signed out. Log in again."));
+
+onErased(async (everything) => {
+  sentLines = [];
+  showSentLines();
+  if (everything) {
+    wearable = null;
+    showWearable();
+    clearRecord();
+    await Promise.all([showDevices(), loadTranscript()]);
+  }
+  await loadYourData();
+});
 
 $("sign-in").addEventListener("submit", (event) => {
   event.preventDefault();
@@ -50,7 +64,7 @@ $("sign-in").addEventListener("submit", (event) => {
     $("signed-out").hidden = true;
     for (const id of ["signed-in", "account"]) $(id).hidden = false;
     $("notice").textContent = "";
-    await Promise.all([showDevices(), loadTranscript()]);
+    await Promise.all([showDevices(), loadTranscript(), loadYourData()]);
   });
 });
 

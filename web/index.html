@@ -92,10 +92,39 @@
       </article>
     </section>
     <section class="sheet" aria-labelledby="transcript-title">
-      <h2 id="transcript-title">Transcript</h2>
+      <h2 id="transcript-title" tabindex="-1">Transcript</h2>
       <p id="nothing-said" class="help">Nothing on record yet. Turn the wearable on, then type what it hears.</p>
       <div id="days"></div>
       <button type="button" id="older" class="plain" hidden>Show older lines</button>
+    </section>
+    <section id="your-data" aria-labelledby="data-title">
+      <h2 id="data-title">Your data</h2>
+      <div>
+        <h3>Export</h3>
+        <p>A ZIP file with everything on your record at the moment you start it.</p>
+        <p id="export-state" role="status"></p>
+        <div class="actions">
+          <button type="button" id="start-export" class="plain">Start an export</button>
+          <button type="button" id="download" hidden>Download</button>
+        </div>
+        <p id="data-problem" class="problem" role="alert"></p>
+      </div>
+      <div>
+        <h3>Erase receipts</h3>
+        <p id="no-receipts">You have not erased anything.</p>
+        <ul id="receipts"></ul>
+        <p class="help">A receipt has only numbers, never your words. Keep the code under it: if somebody changes this record later, the code no longer matches.</p>
+      </div>
+      <form id="erase-all">
+        <h3>Erase everything</h3>
+        <p>This removes every word, memory, answer, export and wearable. Nobody can undo it. Your account stays.</p>
+        <label for="erase-word">Type ERASE</label>
+        <input id="erase-word" autocomplete="off" pattern="ERASE" title="Type ERASE in capital letters" required>
+        <label for="erase-password">Your password</label>
+        <input id="erase-password" type="password" autocomplete="current-password" maxlength="128" required>
+        <p id="erase-problem" class="problem" role="alert"></p>
+        <div class="actions"><button type="submit" class="stamp">Erase everything</button></div>
+      </form>
     </section>
   </div>
 </main>

@@ -35,6 +35,18 @@ export async function readReply(reply) {
   return content;
 }
 
+// The server says first how long the file is. If an erase cuts the download, fewer bytes
+// arrive and the browser throws here, so half a file never looks like a whole one.
+export async function download(path) {
+  const reply = await send("GET", path, undefined, `Bearer ${token}`);
+  if (!reply.ok) await readReply(reply);
+  try {
+    return await reply.blob();
+  } catch {
+    throw new Problem(0, "DOWNLOAD_CUT", "The download stopped before the end. Start it again.", true);
+  }
+}
+
 // A request from the owner. Requests from the wearable are in wearable.js.
 export async function call(method, path, content) {
   const body = content === undefined ? undefined : JSON.stringify(content);
