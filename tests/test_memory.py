@@ -12,8 +12,9 @@ from gawah.features import account, capture, device
 from gawah.features.memory import derive_waiting
 from gawah.rules.event import check_event
 from gawah.rules.memory import repeat_days
+from gawah.rules.question import Question, understand
 from gawah.rules.text import split_sentences
-from gawah.rules.time import find_dates, parse_time
+from gawah.rules.time import DateRange, check_time, find_dates, parse_time
 from tests.conftest import Owner, SyncConnection, act_as, new_email
 
 
@@ -154,3 +155,51 @@ async def test_late_event(pool: db.Pool, admin: SyncConnection) -> None:
         "SELECT count(*) FROM answer_citations WHERE user_id = %s", (signed.user_id,)
     ).fetchone()
     assert citations == (5,)
+
+
+TUESDAY = DateRange(date(2026, 12, 29), date(2026, 12, 29))
+
+
+@pytest.mark.parametrize(
+    ("text", "expected"),
+    [
+        ("What did I decide last Tuesday?", Question("DECISION", TUESDAY, [])),
+        ("What did I decide about Pune last Tuesday?", Question("DECISION", TUESDAY, ["pune"])),
+        ("What did I promise Ravi?", Question("INTENTION", None, ["ravi"])),
+        ("What do I keep saying?", Question("REPEAT", None, [])),
+        ("Did I promise to decide?", Question("INTENTION", None, ["decide"])),
+        ("Anything about the camera", Question(None, None, ["camera"])),
+        ("last Tuesday", Question(None, TUESDAY, [])),
+        ("What did I decide?", Question("DECISION", None, [])),
+        # Nothing to search for, or two dates to choose from.
+        ("What did I say?", None),
+        ("?!", None),
+        ("What did I decide yesterday or last week?", None),
+    ],
+)
+def test_question_parts(text: str, expected: Question | None) -> None:
+    assert understand(text, date(2027, 1, 1)) == expected
+
+
+@pytest.mark.parametrize(
+    ("asked_at", "problem"),
+    [
+        ("0001-01-01T00:00:00+05:30", "TIME_OUT_OF_RANGE"),
+        ("9999-12-31T23:59:59+05:30", "TIME_OUT_OF_RANGE"),
+        ("1999-12-31T23:59:59+05:30", "TIME_OUT_OF_RANGE"),
+        ("2027-01-01T18:20:01+05:30", "TIME_OUT_OF_RANGE"),
+        ("2027-01-01T18:15:00", "INVALID_TIME"),
+        # The edges that are allowed must not crash the date phrases.
+        ("2000-01-01T00:00:00+05:30", None),
+        ("2027-01-01T18:20:00+05:30", None),
+    ],
+)
+def test_asked_at_limits(asked_at: str, problem: str | None) -> None:
+    now = datetime.fromisoformat("2027-01-01T18:15:00+05:30")
+    time = check_time(asked_at, now)
+    if problem is not None:
+        assert time == problem
+        return
+    assert isinstance(time, datetime)
+    for phrase in ("yesterday", "last month", "tomorrow", "next Friday"):
+        assert len(find_dates(phrase, time.date())) == 1

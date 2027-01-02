@@ -11,6 +11,7 @@ ISO_TIME = re.compile(
 )
 SMALLEST_OFFSET = timedelta(hours=-12)
 LARGEST_OFFSET = timedelta(hours=14)
+CLOCK_TOLERANCE = timedelta(minutes=5)
 WEEKDAYS = ["monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday"]
 DATE_PHRASE = re.compile(
     rf"\b(?:today|yesterday|tomorrow|last\s+(?:week|month|{'|'.join(WEEKDAYS)})"
@@ -39,6 +40,16 @@ def parse_time(text: str) -> datetime | None:
     offset = time.utcoffset()
     if offset is None or not SMALLEST_OFFSET <= offset <= LARGEST_OFFSET:
         return None
+    return time
+
+
+def check_time(text: str, now: datetime) -> datetime | str:
+    """Returns the time, or the code that says why it is refused. For events and questions."""
+    time = parse_time(text)
+    if time is None:
+        return "INVALID_TIME"
+    if time.year < 2000 or time > now + CLOCK_TOLERANCE:
+        return "TIME_OUT_OF_RANGE"
     return time
 
 

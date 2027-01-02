@@ -227,7 +227,7 @@ Other phrases are not understood, such as "this week", "next week", "next month"
 
 ### Asking a question
 
-1. Find the type ("decide", "promise", "keep saying"), the dates and the remaining words.
+1. Find the type ("decide", "promise", "keep saying"), the dates and the remaining words. A type alone is enough: "What did I decide?" shows the decisions, newest first. With nothing to search for, or with two different dates, the status is `NEEDS_DETAIL`.
 2. Search only this owner's memories. **Every** remaining word must match after stemming. "Goa" never falls back to "Pune".
 3. A date matches when the words were said, or the date they refer to. The citation says which.
 4. Show quotes with their dates, or `NO_SUPPORT`: "I have no memory that supports an answer."
@@ -424,6 +424,8 @@ A small set on purpose: one test for each loophole or decision in README.md, plu
 - [x] `test_witness_required`: a memory with no source cannot be committed
 - [x] `test_repeat_days`: 1, 15 and 30 December repeat, 1, 15 and 31 do not, nor does three times in one day
 - [x] `test_sentence_kinds`: which sentences are decisions and intentions, and which only look like one
+- [x] `test_question_parts`: the type, dates and words found in a question
+- [x] `test_asked_at_limits`: a question from year 0001 or 9999 is refused and does not crash
 - [x] `test_late_event`: every arrival order gives identical memories
 - [x] `test_last_tuesday`: every row of the time table, plus midnight and offset edges
 

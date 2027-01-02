@@ -3,14 +3,13 @@
 import hashlib
 import re
 from dataclasses import dataclass
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, datetime
 
-from gawah.rules.time import parse_time
+from gawah.rules.time import check_time
 
 MOST_TEXT_BYTES = 8 * 1024
 LARGEST_SEQUENCE = 2**53 - 1  # Larger numbers lose precision in JavaScript.
 EVENT_ID = re.compile(r"[A-Za-z0-9._:-]{1,128}")
-CLOCK_TOLERANCE = timedelta(minutes=5)
 
 
 @dataclass(frozen=True)
@@ -56,9 +55,7 @@ def check_event(
         return "EMPTY_PAYLOAD"
     if size > MOST_TEXT_BYTES:
         return "PAYLOAD_TOO_LARGE"
-    time = parse_time(captured_at)
-    if time is None:
-        return "INVALID_TIME"
-    if time.year < 2000 or time > now + CLOCK_TOLERANCE:
-        return "TIME_OUT_OF_RANGE"
+    time = check_time(captured_at, now)
+    if isinstance(time, str):
+        return time
     return Event(event_id, sequence, time, text)
