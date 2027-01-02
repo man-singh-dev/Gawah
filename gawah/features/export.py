@@ -1,4 +1,4 @@
-"""Exports: starting one, checking on it, and writing the file in the worker."""
+"""Exports: starting one, writing the file in the worker, and downloading it."""
 
 import hashlib
 import io
@@ -11,6 +11,7 @@ from uuid import UUID, uuid4
 from zipfile import ZIP_DEFLATED, ZipFile, ZipInfo
 
 from fastapi import APIRouter, Depends
+from fastapi.responses import StreamingResponse
 
 from gawah import db
 from gawah.errors import ApiError
@@ -22,20 +23,27 @@ CHUNK_BYTES = 1024 * 1024
 EVENTS_AT_ONCE = 500
 ANSWERS_AT_ONCE = 50
 MOST_ATTEMPTS = 5
+KEPT_FOR = timedelta(hours=24)
 
 # Some records, and where to go on reading. None means that was the last of them.
 type Page = tuple[list[dict[str, object]], tuple[object, ...] | None]
 
 
-def _reply(export_id: UUID, status: str, requested_at: datetime) -> dict[str, str]:
+def _reply(
+    export_id: UUID, status: str, requested_at: datetime, finished_at: datetime | None = None
+) -> dict[str, str | None]:
+    expires_at = finished_at + KEPT_FOR if finished_at else None
     return {
         "exportId": str(export_id),
         "status": status,
         "requestedAt": requested_at.astimezone(UTC).isoformat(),
+        "expiresAt": expires_at.astimezone(UTC).isoformat() if expires_at else None,
     }
 
 
-async def start_export(pool: db.Pool, owner: SignedInOwner, now: datetime) -> dict[str, str]:
+async def start_export(
+    pool: db.Pool, owner: SignedInOwner, now: datetime
+) -> dict[str, str | None]:
     """Fixes what the export will contain. If one is already active, returns that one."""
     # Alone: a running upload already has its numbers but is not saved yet. Without waiting
     # for it, its events would be below the cutoff and still missing when we look.
@@ -48,6 +56,8 @@ async def start_export(pool: db.Pool, owner: SignedInOwner, now: datetime) -> di
         ).fetchone()
         if active is not None:
             return _reply(*active)
+        # One file per owner, or repeated exports could fill the database.
+        await conn.execute("DELETE FROM export_jobs")
         export_id = uuid4()
         # The cutoff is the column's default: the next number of the shared sequence.
         await conn.execute(
@@ -57,16 +67,56 @@ async def start_export(pool: db.Pool, owner: SignedInOwner, now: datetime) -> di
     return _reply(export_id, "QUEUED", now)
 
 
-async def export_status(pool: db.Pool, owner: SignedInOwner, export_id: UUID) -> dict[str, str]:
+async def export_status(
+    pool: db.Pool, owner: SignedInOwner, export_id: UUID, now: datetime
+) -> dict[str, str | None]:
     async with db.owner_transaction(pool, owner.user_id, owner.erase_epoch) as conn:
         found = await (
             await conn.execute(
-                "SELECT id, status, requested_at FROM export_jobs WHERE id = %s", (export_id,)
+                "SELECT id, status, requested_at, finished_at FROM export_jobs"
+                # An expired file is gone for the owner even before the worker deletes it.
+                " WHERE id = %s AND (finished_at IS NULL OR finished_at > %s)",
+                (export_id, now - KEPT_FOR),
             )
         ).fetchone()
     if found is None:
         raise ApiError(404, "NOT_FOUND", "Not found.")
     return _reply(*found)
+
+
+async def file_size(pool: db.Pool, owner: SignedInOwner, export_id: UUID) -> int:
+    async with db.owner_transaction(pool, owner.user_id, owner.erase_epoch) as conn:
+        row = await (
+            await conn.execute(
+                "SELECT coalesce(sum(octet_length(content)), 0)::bigint FROM export_chunks"
+                " WHERE export_id = %s",
+                (export_id,),
+            )
+        ).fetchone()
+    assert row is not None
+    size: int = row[0]
+    return size
+
+
+async def read_file(
+    pool: db.Pool, owner: SignedInOwner, export_id: UUID, size: int
+) -> AsyncIterator[bytes]:
+    """Each piece is its own transaction, so an erase can start in between. The next piece is
+    then refused, and the browser sees that it got fewer bytes than we announced."""
+    sent = number = 0
+    while sent < size:
+        async with db.owner_transaction(pool, owner.user_id, owner.erase_epoch) as conn:
+            row = await (
+                await conn.execute(
+                    "SELECT content FROM export_chunks WHERE export_id = %s AND number = %s",
+                    (export_id, number),
+                )
+            ).fetchone()
+        if row is None:
+            raise ApiError(404, "NOT_FOUND", "Not found.")
+        # Outside the transaction: a slow download must not hold the owner lock.
+        yield row[0]
+        sent, number = sent + len(row[0]), number + 1
 
 
 @dataclass(frozen=True)
@@ -295,18 +345,52 @@ async def write_next_export(pool: db.Pool) -> bool:
     return True
 
 
+async def delete_expired_export(pool: db.Pool, now: datetime) -> bool:
+    """Deletes one file that is older than 24 hours. Returns False if there is none."""
+    async with pool.connection() as conn:
+        found = await (
+            await conn.execute("SELECT * FROM next_expired_export(%s)", (now - KEPT_FOR,))
+        ).fetchone()
+    if found is None:
+        return False
+    owner_id, export_id, erase_epoch = found
+    async with db.owner_transaction(pool, owner_id, erase_epoch) as conn:
+        await conn.execute("DELETE FROM export_jobs WHERE id = %s", (export_id,))
+    return True
+
+
 def routes(pool: db.Pool) -> APIRouter:
     router = APIRouter(prefix="/v1/exports")
     signed_in_owner = require_owner(pool)
 
     @router.post("", status_code=202)
-    async def post_export(owner: SignedInOwner = Depends(signed_in_owner)) -> dict[str, str]:
+    async def post_export(
+        owner: SignedInOwner = Depends(signed_in_owner),
+    ) -> dict[str, str | None]:
         return await start_export(pool, owner, datetime.now(UTC))
 
     @router.get("/{export_id}")
     async def get_export(
         export_id: UUID, owner: SignedInOwner = Depends(signed_in_owner)
-    ) -> dict[str, str]:
-        return await export_status(pool, owner, export_id)
+    ) -> dict[str, str | None]:
+        return await export_status(pool, owner, export_id, datetime.now(UTC))
+
+    @router.get("/{export_id}/file")
+    async def download(
+        export_id: UUID, owner: SignedInOwner = Depends(signed_in_owner)
+    ) -> StreamingResponse:
+        export = await export_status(pool, owner, export_id, datetime.now(UTC))
+        if export["status"] != "READY":
+            raise ApiError(409, "EXPORT_NOT_READY", "The export is not ready.", retryable=True)
+        size = await file_size(pool, owner, export_id)
+        return StreamingResponse(
+            read_file(pool, owner, export_id, size),
+            media_type="application/zip",
+            headers={
+                "Content-Length": str(size),
+                "Content-Disposition": 'attachment; filename="gawah-export.zip"',
+                "Cache-Control": "no-store",
+            },
+        )
 
     return router

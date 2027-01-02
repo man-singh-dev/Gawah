@@ -261,7 +261,7 @@ The account itself remains so the owner can read the receipt. The audit entry ho
 - Starting an export takes the exclusive lock briefly and records a **cutoff number** from a database sequence. Every stored record gets a number from that same sequence under the shared lock, so everything earlier is included and everything later is not.
 - The worker may run minutes later, so it rebuilds memories from events up to the cutoff and ignores the live ones.
 - Output is a ZIP with `manifest.json` (counts and checksums), events, memories, devices, switch history and answers, one JSON record per line.
-- Files are stored in PostgreSQL in 1 MiB chunks, so erase deletes them in the same transaction. They expire after 24 hours. One active export per owner: asking again while it runs returns the same one. After 5 failed tries it is marked `FAILED`, and the owner can start again.
+- Files are stored in PostgreSQL in 1 MiB chunks, so erase deletes them in the same transaction. They expire after 24 hours, and a new export replaces the old file, so repeated exports cannot fill the database. One active export per owner: asking again while it runs returns the same one. After 5 failed tries it is marked `FAILED`, and the owner can start again.
 - If data is erased after an export starts, the erase wins.
 
 ## 6. Data model

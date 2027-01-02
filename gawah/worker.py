@@ -57,6 +57,7 @@ async def work(pool: db.Pool, audit_key: str, stop: asyncio.Event) -> None:
         "erase": lambda: finish_late_erase(pool, audit_key, datetime.now(UTC)),
         "memory": MemoryBuilder(pool).build_next,
         "export": lambda: export.write_next_export(pool),
+        "expiry": lambda: export.delete_expired_export(pool, datetime.now(UTC)),
     }
     while not stop.is_set():
         found_work = False

@@ -180,12 +180,10 @@ async def test_export_cutoff(
         with pytest.raises(export.LeaseLost):
             await export.write_export(pool, slow)
 
-        status = await client.get(f"/v1/exports/{export_id}", headers=owner)
-        assert status.json()["status"] == "READY"
-        rows = admin.execute(
-            "SELECT content FROM export_chunks WHERE export_id = %s ORDER BY number", (export_id,)
-        )
-        with ZipFile(io.BytesIO(b"".join(content for (content,) in rows))) as archive:
+        file_path = f"/v1/exports/{export_id}/file"
+        downloaded = await client.get(file_path, headers=owner)
+        assert downloaded.status_code == 200
+        with ZipFile(io.BytesIO(downloaded.content)) as archive:
             files = {
                 name: [json.loads(line) for line in archive.read(name).splitlines()]
                 for name in archive.namelist()
@@ -200,6 +198,18 @@ async def test_export_cutoff(
         assert files["answers.jsonl"] == []
         counted = {name: file["records"] for name, file in manifest["files"].items()}
         assert counted == {name: len(records) for name, records in files.items()}
+
+        # After 24 hours it cannot be downloaded, and the worker deletes it.
+        tomorrow = datetime.now(UTC) + timedelta(hours=24)
+        admin.execute(
+            "UPDATE export_jobs SET finished_at = now() - interval '24 hours' WHERE id = %s",
+            (export_id,),
+        )
+        assert (await client.get(file_path, headers=owner)).status_code == 404
+        while await export.delete_expired_export(pool, tomorrow):
+            pass
+        left = admin.execute("SELECT 1 FROM export_chunks WHERE export_id = %s", (export_id,))
+        assert left.fetchone() is None
 
 
 async def test_erased_event_stops_citation(

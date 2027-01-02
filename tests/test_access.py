@@ -39,6 +39,7 @@ OWNER_ENDPOINTS = {
     ("GET", "/v1/erasures/{request_id}"),
     ("POST", "/v1/exports"),
     ("GET", "/v1/exports/{export_id}"),
+    ("GET", "/v1/exports/{export_id}/file"),
 }
 DEVICE_ENDPOINTS = {("PUT", "/v1/devices/{device_id}/switch"), ("POST", "/v1/events:batch")}
 
