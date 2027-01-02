@@ -189,12 +189,12 @@ Retries use exponential backoff with full jitter, from 1 second up to 5 minutes,
 
 ### Memories
 
-Text is normalised first: Unicode NFKC, lower case, `I'll` to `i will`, punctuation and extra spaces removed.
+Text is normalised first: Unicode NFKC, lower case, `I'll`, `I'm` and `I've` written in full, punctuation and extra spaces removed. A full stop after Dr, Mr, Mrs, Ms, Prof or St does not end a sentence, so one that really ends in "st." is not split.
 
 | Memory | Rule |
 |---|---|
 | `DECISION` | Sentence starts with "I decided" or "I have decided" |
-| `INTENTION` | Sentence starts with "I will", "I am going to" or "I promised" |
+| `INTENTION` | Sentence starts with "I will", "I am going to", "I promised" or "I have promised" |
 | `REPEAT` | Same normalised sentence, two words or more, on at least 3 different local days within 30 calendar days, counting both ends |
 
 - `DECISION` and `INTENTION` create one memory per sentence. `REPEAT` creates one per normalised sentence.
@@ -416,6 +416,8 @@ A small set on purpose: one test for each loophole or decision in README.md, plu
 **`test_memory.py`**
 
 - [x] `test_witness_required`: a memory with no source cannot be committed
+- [x] `test_repeat_days`: 1, 15 and 30 December repeat, 1, 15 and 31 do not, nor does three times in one day
+- [x] `test_sentence_kinds`: which sentences are decisions and intentions, and which only look like one
 - [ ] `test_late_event`: every arrival order gives identical memories
 - [x] `test_last_tuesday`: every row of the time table, plus midnight and offset edges
 

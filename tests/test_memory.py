@@ -1,8 +1,12 @@
 """Memories, time phrases and citations."""
 
+from datetime import date, timedelta
+
 import psycopg
 import pytest
 
+from gawah.rules.memory import repeat_days
+from gawah.rules.text import split_sentences
 from gawah.rules.time import find_dates, parse_time
 from tests.conftest import Owner, SyncConnection, act_as
 
@@ -42,3 +46,37 @@ def test_last_tuesday(said_at: str, phrase: str, first: str, last: str) -> None:
     assert time is not None
     [(words, days)] = find_dates(f"What did I decide {phrase}?", time.date())
     assert (words, str(days.first), str(days.last)) == (phrase, first, last)
+
+
+@pytest.mark.parametrize(
+    ("days_said", "proof"),
+    [
+        ([1, 15, 30], {1, 15, 30}),
+        ([1, 15, 31], set()),
+        ([5, 5, 5], set()),
+        # Day 1 is too far from the others, so it is not part of the proof.
+        ([1, 40, 41, 42], {40, 41, 42}),
+    ],
+)
+def test_repeat_days(days_said: list[int], proof: set[int]) -> None:
+    day_zero = date(2026, 11, 30)  # So day 1 is 1 December.
+    found = repeat_days(day_zero + timedelta(days=day) for day in days_said)
+    assert {(day - day_zero).days for day in found} == proof
+
+
+@pytest.mark.parametrize(
+    ("text", "sentences"),
+    [
+        ("I decided to go. Nice.", [("I decided to go.", "DECISION"), ("Nice.", None)]),
+        ("I've decided to go.", [("I've decided to go.", "DECISION")]),
+        ("I\u2019ll call Ravi!", [("I\u2019ll call Ravi!", "INTENTION")]),
+        ("I will NOT go.", [("I will NOT go.", "INTENTION")]),
+        ("I have promised Asha.", [("I have promised Asha.", "INTENTION")]),
+        ("I willingly helped.", [("I willingly helped.", None)]),
+        ("So I decided to go.", [("So I decided to go.", None)]),
+        ("I will visit St. Mary.", [("I will visit St. Mary.", "INTENTION")]),
+        ("I will call Dr. Rao.", [("I will call Dr. Rao.", "INTENTION")]),
+    ],
+)
+def test_sentence_kinds(text: str, sentences: list[tuple[str, str | None]]) -> None:
+    assert [(found.quote, found.kind) for found in split_sentences(text)] == sentences

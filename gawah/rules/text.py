@@ -6,14 +6,14 @@ import unicodedata
 from dataclasses import dataclass
 
 # The full stop in "Dr. Rao" does not end a sentence.
-NOT_A_TITLE = "".join(rf"(?<!\b{title}\.)" for title in ("dr", "mr", "mrs", "ms", "prof"))
+NOT_A_TITLE = "".join(rf"(?<!\b{title}\.)" for title in ("dr", "mr", "mrs", "ms", "prof", "st"))
 # \u0964 is the Hindi full stop.
 SENTENCE_END = re.compile(rf"(?<=[.!?\u0964]){NOT_A_TITLE}\s+|\n+", re.IGNORECASE)
 SHORT_FORMS = {"i'll": "i will", "i'm": "i am", "i've": "i have"}
 SHORT_FORM = re.compile(r"\b(?:i'll|i'm|i've)\b")
 STARTS = {
     "DECISION": ("i decided", "i have decided"),
-    "INTENTION": ("i will", "i am going to", "i promised"),
+    "INTENTION": ("i will", "i am going to", "i promised", "i have promised"),
 }
 
 
