@@ -1,12 +1,24 @@
-"""Run with: python -m gawah setup, migrate, api or worker."""
+"""Run with: python -m gawah setup, migrate, api, worker or verify-audit."""
 
 import asyncio
 import logging
 import sys
 
+import psycopg
 import uvicorn
 
 from gawah import db, setup, worker
+from gawah.features import audit
+
+
+def verify_audit() -> None:
+    """Reads every owner's entries, which the app role may not, so it connects as postgres."""
+    connection_details = db.connection_string("postgres", db.read_secret("postgres_password"))
+    with psycopg.connect(connection_details) as conn:
+        problem = audit.find_tampering(conn, db.read_secret("audit_key"))
+    if problem:
+        sys.exit(f"verify-audit: PROBLEM, {problem}")
+    print("verify-audit: ok")
 
 
 def main() -> None:
@@ -29,8 +41,10 @@ def main() -> None:
             )
         case ["worker"]:
             asyncio.run(worker.run())
+        case ["verify-audit"]:
+            verify_audit()
         case _:
-            sys.exit("usage: python -m gawah setup|migrate|api|worker")
+            sys.exit("usage: python -m gawah setup|migrate|api|worker|verify-audit")
 
 
 if __name__ == "__main__":

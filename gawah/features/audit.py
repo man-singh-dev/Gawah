@@ -6,7 +6,9 @@ from dataclasses import astuple, dataclass
 from datetime import UTC, datetime
 from uuid import UUID
 
+import psycopg
 from fastapi import APIRouter, Depends
+from psycopg.rows import TupleRow
 
 from gawah import db, fence
 from gawah.features.account import SignedInOwner, require_owner
@@ -51,6 +53,23 @@ async def add_entry(
         (seq, owner_id, now, *astuple(counts), prev_mac, mac),
     )
     return mac
+
+
+def find_tampering(conn: psycopg.Connection[TupleRow], audit_key: str) -> str | None:
+    """Walks everybody's chain from the first entry. Returns what is wrong, or None."""
+    next_seq, prev_mac = 1, NOTHING_BEFORE
+    rows = conn.execute(
+        "SELECT seq, prev_mac, mac, user_id, erased_at, events, memories, devices, answers, links"
+        " FROM erase_audit ORDER BY seq"
+    )
+    for seq, saved_prev_mac, mac, owner_id, erased_at, *counts in rows:
+        if seq != next_seq:
+            return f"entry {next_seq} is missing"
+        expected = entry_mac(audit_key, seq, owner_id, erased_at, Counts(*counts), prev_mac)
+        if saved_prev_mac != prev_mac or not hmac.compare_digest(mac, expected):
+            return f"entry {seq} was changed"
+        next_seq, prev_mac = seq + 1, mac
+    return None
 
 
 async def receipts(conn: db.Connection, mac: bytes | None = None) -> list[dict[str, object]]:

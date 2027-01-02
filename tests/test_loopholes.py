@@ -9,6 +9,8 @@ from uuid import uuid4
 import pytest
 from psycopg import sql
 
+from gawah import db
+from gawah.features import audit
 from tests.conftest import (
     OWNER_TABLES,
     PASSWORD,
@@ -203,3 +205,31 @@ async def test_old_buffer_after_erase(app_connection_string: str) -> None:
         # Words spoken after the erase are welcome.
         new_words = make_event("e-2", capturedAt=datetime.now(UTC).isoformat())
         assert (await second.upload(new_words)).json()["results"][0]["status"] == "stored"
+
+
+async def test_audit_tamper(app_connection_string: str, admin: SyncConnection) -> None:
+    """Loophole 5: a superuser cannot change or remove an audit entry unnoticed."""
+    # Other tests add rows that are not real entries.
+    admin.execute("TRUNCATE erase_audit")
+    async with running_app(app_connection_string) as client:
+        owner = await sign_up(client, new_email())
+        device = await register_device(client, owner)
+        await device.switch("on", 0)
+        await device.upload(*(make_event(f"e-{number}") for number in range(3)))
+        for event in (await client.get("/v1/events", headers=owner)).json()["events"]:
+            erased = await client.delete(f"/v1/events/{event['eventId']}", headers=owner)
+            assert erased.status_code == 204
+    audit_key = db.read_secret("audit_key")
+    assert audit.find_tampering(admin, audit_key) is None
+    found = {}
+    for tampering in (
+        "UPDATE erase_audit SET events = 0 WHERE seq = 2",
+        "DELETE FROM erase_audit WHERE seq = 2",
+        "DELETE FROM erase_audit WHERE seq = 3",
+    ):
+        # Each one starts from the untouched chain.
+        with admin.transaction(force_rollback=True):
+            admin.execute(tampering)
+            found[tampering] = audit.find_tampering(admin, audit_key)
+    for tampering, problem in found.items():
+        assert problem is not None, f"not noticed: {tampering}"

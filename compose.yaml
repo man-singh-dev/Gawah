@@ -90,6 +90,21 @@ services:
       migrate:
         condition: service_completed_successfully
 
+  # Run by hand: docker compose run --rm verify-audit
+  # Not part of the app container, because it needs the postgres password.
+  verify-audit:
+    <<: *app
+    user: root
+    command: ["verify-audit"]
+    profiles: [tools]
+    environment:
+      GAWAH_DB_HOST: db
+    volumes:
+      - secrets:/run/gawah:ro
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+
   # Lives in memory, so tests never touch the real data.
   db-test:
     <<: *postgres
