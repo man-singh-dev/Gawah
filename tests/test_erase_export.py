@@ -135,6 +135,19 @@ async def test_erase_survives_crash(
         assert receipts == [done["receipt"]]
 
 
+async def claim(pool: db.Pool, export_id: str) -> export.ClaimedExport:
+    while job := await export.claim_export(pool):
+        if str(job.export_id) == export_id:
+            return job  # Any others are left over from other tests.
+    raise AssertionError("this export is not waiting")
+
+
+def read_events(content: bytes) -> list[str]:
+    with ZipFile(io.BytesIO(content)) as archive:
+        lines = archive.read("events.jsonl").splitlines()
+    return [json.loads(line)["deviceEventId"] for line in lines]
+
+
 async def test_export_cutoff(
     app_connection_string: str,
     admin: SyncConnection,
@@ -172,9 +185,7 @@ async def test_export_cutoff(
 
         # A worker stops halfway, and another one takes over when its 60 seconds are up.
         export_id = started["exportId"]
-        while (slow := await export.claim_export(pool)) and str(slow.export_id) != export_id:
-            pass  # Left over from other tests.
-        assert slow is not None
+        slow = await claim(pool, export_id)
         admin.execute("UPDATE export_jobs SET lease_until = now() WHERE id = %s", (export_id,))
         assert await export.write_next_export(pool)
         with pytest.raises(export.LeaseLost):
@@ -190,8 +201,7 @@ async def test_export_cutoff(
                 if name.endswith(".jsonl")
             }
             manifest = json.loads(archive.read("manifest.json"))
-        sent = [event["deviceEventId"] for event in files["events.jsonl"]]
-        assert sent == ["day-1", "day-2", "decision"]
+        assert read_events(downloaded.content) == ["day-1", "day-2", "decision"]
         assert [memory["kind"] for memory in files["memories.jsonl"]] == ["DECISION"]
         assert len(files["devices.jsonl"]) == 1
         assert [report["state"] for report in files["switches.jsonl"]] == ["off", "on"]
@@ -213,7 +223,7 @@ async def test_export_cutoff(
 
 
 async def test_erased_event_stops_citation(
-    app_connection_string: str, admin: SyncConnection
+    app_connection_string: str, admin: SyncConnection, pool: db.Pool
 ) -> None:
     async with running_app(app_connection_string) as client:
         owner = await sign_up(client, new_email())
@@ -249,11 +259,26 @@ async def test_erased_event_stops_citation(
         decision, habit = await ask("What did I decide?"), await ask("What do I keep saying?")
         assert await what_is_left(decision) == ("ANSWERED", 1)
         assert await what_is_left(habit) == ("ANSWERED", 4)
+        # A finished export with the event in it goes too.
+        started = (await client.post("/v1/exports", headers=owner)).json()
+        file_path = f"/v1/exports/{started['exportId']}/file"
+        await export.write_export(pool, await claim(pool, started["exportId"]))
+        assert "day-16" in read_events((await client.get(file_path, headers=owner)).content)
         # Four days drop to three: still a habit, with one witness fewer.
         await erase_day("16")
+        assert (await client.get(file_path, headers=owner)).status_code == 404
         assert await what_is_left(habit) == ("ANSWERED", 3)
+        # A running export starts again without the event, and the old worker is shut out.
+        started = (await client.post("/v1/exports", headers=owner)).json()
+        file_path = f"/v1/exports/{started['exportId']}/file"
+        old_worker = await claim(pool, started["exportId"])
         # Three drop to two: no habit any more, although two events are left.
         await erase_day("15")
+        with pytest.raises(export.LeaseLost):
+            await export.write_export(pool, old_worker)
+        await export.write_export(pool, await claim(pool, started["exportId"]))
+        exported = read_events((await client.get(file_path, headers=owner)).content)
+        assert exported == ["day-1", "day-20", "day-30"]
         assert await what_is_left(habit) == ("EVIDENCE_ERASED", 0)
         assert (await ask("What do I keep saying?"))["status"] == "NO_SUPPORT"
 

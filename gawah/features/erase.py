@@ -10,7 +10,7 @@ from pydantic import BaseModel, BeforeValidator, ConfigDict, Field
 from gawah import db, security
 from gawah.body import json_body
 from gawah.errors import ApiError
-from gawah.features import audit
+from gawah.features import audit, export
 from gawah.features.account import SignedInOwner, require_owner
 from gawah.features.memory import update_repeats
 from gawah.rules.event import event_key
@@ -41,12 +41,13 @@ async def erase_event(
     async with db.owner_transaction(pool, owner.user_id, owner.erase_epoch, alone=True) as conn:
         found = await (
             await conn.execute(
-                "SELECT id, device_id, event_id FROM events WHERE public_id = %s", (event_id,)
+                "SELECT id, device_id, event_id, record_no FROM events WHERE public_id = %s",
+                (event_id,),
             )
         ).fetchone()
         if found is None:
             raise ApiError(404, "NOT_FOUND", "Not found.")
-        event_pk, device_id, device_event_id = found
+        event_pk, device_id, device_event_id, record_no = found
         sentences = await (
             await conn.execute(
                 "SELECT DISTINCT normalised_hash, normalised FROM event_phrases WHERE event_pk = %s",
@@ -63,6 +64,7 @@ async def erase_event(
         )
         # Takes its sentences, sources and citations with it, through the foreign keys.
         await conn.execute("DELETE FROM events WHERE id = %s", (event_pk,))
+        await export.forget_event(conn, record_no)
         # A repeat may still be true on the days that are left, or not any more.
         await update_repeats(
             conn, owner.user_id, sorted(found for found, text in sentences if can_repeat(text))

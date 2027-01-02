@@ -345,6 +345,22 @@ async def write_next_export(pool: db.Pool) -> bool:
     return True
 
 
+async def forget_event(conn: db.Connection, record_no: int) -> None:
+    """Called while one event is erased, with the owner lock held alone."""
+    await conn.execute(
+        "DELETE FROM export_jobs WHERE status = 'READY' AND cutoff > %s", (record_no,)
+    )
+    # A running one may have written the event already. Without its token, that worker
+    # cannot save anything more, and the export starts again from the beginning.
+    restarted = await conn.execute(
+        "UPDATE export_jobs SET status = 'QUEUED', lease_token = NULL, attempts = 0"
+        " WHERE status = 'RUNNING' AND cutoff > %s RETURNING id",
+        (record_no,),
+    )
+    for (export_id,) in await restarted.fetchall():
+        await conn.execute("DELETE FROM export_chunks WHERE export_id = %s", (export_id,))
+
+
 async def delete_expired_export(pool: db.Pool, now: datetime) -> bool:
     """Deletes one file that is older than 24 hours. Returns False if there is none."""
     async with pool.connection() as conn:

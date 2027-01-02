@@ -438,7 +438,7 @@ A small set on purpose: one test for each loophole or decision in README.md, plu
 
 - [x] `test_erase_beats_in_flight_upload`: an upload paused before commit, or a registration that started before the erase, is refused, and no row is left
 - [x] `test_erase_survives_crash`: killed between the two steps, the worker finishes
-- [ ] `test_erased_event_stops_citation`: memory, citation and old export all go
+- [x] `test_erased_event_stops_citation`: memory, citation and old export all go
 - [x] `test_export_cutoff`: an event sent after the start is absent, even if the worker runs later
 - [ ] `test_shared_entity`: erasing Asha keeps Bilal's Ravi, and no response differs because of Bilal
 - [x] `test_audit_is_content_free`: a unique word appears nowhere after erase
