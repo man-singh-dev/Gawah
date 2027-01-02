@@ -182,6 +182,7 @@ Retries use exponential backoff with full jitter, from 1 second up to 5 minutes,
 - **Order:** capture time, then device, sequence number and event ID. Arrival time is never used.
 - **Capture time needs a UTC offset**, so we know the owner's local day. Times more than 5 minutes in the future are rejected.
 - **Capture before registration is accepted**, so a device can send its backlog. The first off period starts at registration.
+- **Unless another device was off.** An event older than its device is refused as `CAPTURED_WHILE_OFF` if any of the owner's other devices, revoked ones included, was off at that moment. Otherwise a newly registered device could upload what was recorded during an off period. After registration only the device's own switch counts. The cost: some genuine backlog is refused, for example from a new device that replaces one left switched off.
 - **Capture before an erase is refused** with `CAPTURED_BEFORE_ERASE`. Otherwise, a wearable registered again after an erase could upload its old buffer and bring erased words back.
 - **Strict input:** unknown or repeated JSON fields are rejected, so a `userId` in the body is an error, not an override. Event IDs allow 1 to 128 characters from `A-Z a-z 0-9 . _ : -`.
 - **Erased events stay erased.** A hash of the event ID is kept so a resend cannot restore it. A full erase removes these hashes too.
@@ -409,6 +410,7 @@ A small set on purpose: one test for each loophole or decision in README.md, plu
 - [x] `test_identical_batches_race`: 20 identical batches at once, sent to two app processes, store one copy
 - [x] `test_conflict_keeps_first`: a changed payload does not alter the original
 - [x] `test_switch_off_beats_upload`: nothing is stored after "off" is confirmed
+- [x] `test_second_device_cannot_bypass_off`: a new device cannot upload words from another device's off period
 - [ ] `test_replay`: captured batch and switch requests, changed, or replayed now, after 5 minutes, after "off" and after erase
 
 **`test_memory.py`**

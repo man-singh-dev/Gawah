@@ -71,16 +71,21 @@ async def _stored_fingerprints(
 async def _captured_while_off(
     conn: db.Connection, device_id: UUID, events: list[Event]
 ) -> set[Event]:
-    """Looks up the last switch report at or before each capture time.
+    """This device's last switch report at or before the capture time decides.
 
-    No report at all means it was captured before registration, which is allowed.
+    With no such report, the event is older than the device. Then none of the owner's
+    other devices may have been off, or a new device could send what an old one must not.
     """
     rows = await conn.execute(
         "SELECT place FROM unnest(%s::timestamptz[]) WITH ORDINALITY AS sent(captured_at, place)"
-        " CROSS JOIN LATERAL (SELECT switch_on FROM switch_reports"
+        " LEFT JOIN LATERAL (SELECT switch_on FROM switch_reports"
         "  WHERE device_id = %s AND reported_at <= sent.captured_at"
-        "  ORDER BY version DESC LIMIT 1) AS latest"
-        " WHERE NOT latest.switch_on",
+        "  ORDER BY version DESC LIMIT 1) AS this_device ON true"
+        " WHERE NOT this_device.switch_on OR (this_device.switch_on IS NULL AND EXISTS ("
+        "  SELECT 1 FROM devices CROSS JOIN LATERAL (SELECT switch_on FROM switch_reports"
+        "   WHERE device_id = devices.id AND reported_at <= sent.captured_at"
+        "   ORDER BY version DESC LIMIT 1) AS other_device"
+        "  WHERE NOT other_device.switch_on))",
         ([event.captured_at for event in events], device_id),
     )
     return {events[place - 1] for (place,) in await rows.fetchall()}
