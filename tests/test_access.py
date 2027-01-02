@@ -35,6 +35,8 @@ OWNER_ENDPOINTS = {
     ("GET", "/v1/events"),
     ("DELETE", "/v1/events/{event_id}"),
     ("GET", "/v1/audit"),
+    ("POST", "/v1/erasures"),
+    ("GET", "/v1/erasures/{request_id}"),
 }
 DEVICE_ENDPOINTS = {("PUT", "/v1/devices/{device_id}/switch"), ("POST", "/v1/events:batch")}
 
@@ -63,11 +65,19 @@ async def test_tenant_isolation(app_connection_string: str, admin: SyncConnectio
         assert asked.json()["status"] == "ANSWERED"
         question_id = asked.json()["questionId"]
         asha_events = (await client.get("/v1/events", headers=asha)).json()["events"]
+        request = admin.execute(
+            "INSERT INTO erase_requests (user_id, request_id, requested_at, finished_at)"
+            " SELECT id, gen_random_uuid(), now(), now() FROM users WHERE email = %s"
+            " RETURNING request_id",
+            (asha_email,),
+        ).fetchone()
+        assert request is not None
         for method, template in OWNER_ENDPOINTS:
             path = template.format(
                 device_id=asha_device.id,
                 question_id=question_id,
                 event_id=asha_events[0]["eventId"],
+                request_id=request[0],
             )
             for headers in ({}, {"Authorization": "Bearer wrong"}, {"Authorization": PASSWORD}):
                 reply = await client.request(method, path, headers=headers)

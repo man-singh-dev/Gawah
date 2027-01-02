@@ -37,6 +37,7 @@ OWNER_TABLES = [
     "entity_links",
     "erase_audit",
     "erased_event_keys",
+    "erase_requests",
 ]
 
 type SyncConnection = psycopg.Connection[TupleRow]
@@ -269,6 +270,11 @@ def create_owner(admin: SyncConnection) -> Owner:
         admin.execute(
             "INSERT INTO erased_event_keys (user_id, device_id, key_hash) VALUES (%s, %s, %s)",
             (owner.user, owner.device, b"key"),
+        )
+        admin.execute(
+            "INSERT INTO erase_requests (user_id, request_id, requested_at, finished_at)"
+            " VALUES (%s, gen_random_uuid(), now(), now())",
+            (owner.user,),
         )
         admin.execute(
             "INSERT INTO erase_audit (seq, user_id, erased_at, events, memories, devices, answers,"

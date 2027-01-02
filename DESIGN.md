@@ -131,7 +131,7 @@ Five details make it correct:
 - **Lock, then read.** Each `READ COMMITTED` statement sees fresh data. Under `REPEATABLE READ` the snapshot would predate the wait, and the device would still look valid.
 - **Advisory locks, not `FOR SHARE` row locks.** A steady stream of shared row locks can starve an erase. Advisory locks queue fairly.
 - **Fixed order:** owner, device, derive, entities, audit. This avoids deadlocks between these locks. A deadlock error is still retried, up to 3 times.
-- **The erase epoch covers every write, not only uploads.** Each request notes the owner's epoch when it is authenticated and compares it under the lock. Without this, a device registration already in progress could finish after the erase and leave a working device behind.
+- **The erase epoch covers every write, not only uploads.** Each request notes the owner's epoch when it is authenticated and compares it under the lock. Without this, a device registration already in progress could finish after the erase and leave a working device behind. Only the erase itself skips the comparison: it is what raises the epoch, so a retry would otherwise be refused because of its own first attempt.
 - **`lock_timeout` is 5 seconds** for uploads. A blocked upload gets `503` and the device retries, so one owner's erase cannot hold every connection.
 
 ## 4. When things fail
@@ -244,11 +244,11 @@ Strict matching misses some paraphrases. For a memory aid, a missed answer is be
 
 ### Erase
 
-1. Check the password and a client-supplied `requestId`. A retry with the same ID returns the first receipt and deletes nothing new.
+1. Check the password, at most 10 tries per 15 minutes, and a client-supplied `requestId`. A retry with the same ID returns the first receipt and deletes nothing new.
 2. **Commit at once:** raise the erase epoch, mark the devices revoked and store the erase request.
 3. Take the exclusive lock. Delete every owner row in section 6 except `users`, `sessions`, `owner_state`, `erase_requests` and `erase_audit`. Remove shared entities that nobody references. Record the erase time. Write the audit entry. Commit.
 
-An upload already running either sees the revocation and gets `401`, or committed first and is deleted in step 3. While an erase is pending, new writes return `409 ERASE_IN_PROGRESS`.
+An upload already running either sees the revocation and gets `401`, or committed first and is deleted in step 3. While an erase is pending, everything except login, logout and the erase itself returns `409 ERASE_IN_PROGRESS`.
 
 The account itself remains so the owner can read the receipt. The audit entry holds the user, the time and counts, plus the sequence number and hashes that make tampering visible. The counts are integer columns, so the table has no place to put text.
 
@@ -443,7 +443,7 @@ A small set on purpose: one test for each loophole or decision in README.md, plu
 - [x] `test_export_sequence_has_cache_one`: goes when `test_export_cutoff` passes
 - [ ] `test_export_cutoff`: an event sent after the start is absent, even if the worker runs later
 - [ ] `test_shared_entity`: erasing Asha keeps Bilal's Ravi, and no response differs because of Bilal
-- [ ] `test_audit_is_content_free`: a unique word appears nowhere after erase
+- [x] `test_audit_is_content_free`: a unique word appears nowhere after erase
 
 **Built but no longer tested**, to keep the set small: two sign-ups with one email, login limits, equal replies for failed logins, refusing words captured while off, the app role's missing permissions, and the `503` when the database is down.
 

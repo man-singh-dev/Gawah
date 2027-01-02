@@ -37,34 +37,31 @@ def entry_mac(
 
 async def add_entry(
     conn: db.Connection, audit_key: str, owner_id: UUID, counts: Counts, now: datetime
-) -> None:
-    """Call this last. Everybody's erases share one chain, so they wait here for each other."""
+) -> bytes:
+    """Returns the entry's own HMAC. Call this last: everybody's erases share one chain,
+    so they wait here for each other."""
     await fence.lock_audit(conn)
     newest = await (await conn.execute("SELECT * FROM audit_head()")).fetchone()
     last_seq, prev_mac = newest if newest and newest[0] is not None else (0, NOTHING_BEFORE)
     seq = last_seq + 1
+    mac = entry_mac(audit_key, seq, owner_id, now, counts, prev_mac)
     await conn.execute(
         "INSERT INTO erase_audit (seq, user_id, erased_at, events, memories, devices, answers,"
         " links, prev_mac, mac) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s)",
-        (
-            seq,
-            owner_id,
-            now,
-            *astuple(counts),
-            prev_mac,
-            entry_mac(audit_key, seq, owner_id, now, counts, prev_mac),
-        ),
+        (seq, owner_id, now, *astuple(counts), prev_mac, mac),
     )
+    return mac
 
 
-async def receipts(pool: db.Pool, owner: SignedInOwner) -> list[dict[str, object]]:
-    async with db.owner_transaction(pool, owner.user_id, owner.erase_epoch) as conn:
-        rows = await (
-            await conn.execute(
-                "SELECT erased_at, events, memories, devices, answers, links, mac FROM erase_audit"
-                " ORDER BY seq DESC"
-            )
-        ).fetchall()
+async def receipts(conn: db.Connection, mac: bytes | None = None) -> list[dict[str, object]]:
+    """All of the signed-in owner's receipts, newest first, or only the one with this HMAC."""
+    rows = await (
+        await conn.execute(
+            "SELECT erased_at, events, memories, devices, answers, links, mac FROM erase_audit"
+            " WHERE %(mac)s::bytea IS NULL OR mac = %(mac)s ORDER BY seq DESC",
+            {"mac": mac},
+        )
+    ).fetchall()
     # No sequence number here. It would show how many erases other people made.
     return [
         {
@@ -88,6 +85,7 @@ def routes(pool: db.Pool) -> APIRouter:
     async def get_receipts(
         owner: SignedInOwner = Depends(signed_in_owner),
     ) -> dict[str, list[dict[str, object]]]:
-        return {"receipts": await receipts(pool, owner)}
+        async with db.owner_transaction(pool, owner.user_id, owner.erase_epoch) as conn:
+            return {"receipts": await receipts(conn)}
 
     return router

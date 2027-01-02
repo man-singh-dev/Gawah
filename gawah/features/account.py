@@ -91,13 +91,15 @@ async def log_in(
     # The connection is back in the pool by now, because checking a password is slow.
     if not await passwords.matches(password, password_hash) or user_id is None:
         raise ApiError(401, "INVALID_LOGIN", "Wrong email or password.")
-    async with db.owner_transaction(pool, user_id, erase_epoch) as conn:
+    async with db.owner_transaction(pool, user_id, erase_epoch, while_erasing=True) as conn:
         await conn.execute("DELETE FROM sessions WHERE expires_at <= %s", (now,))
         return await start_session(conn, user_id, now)
 
 
 async def log_out(pool: db.Pool, owner: SignedInOwner) -> None:
-    async with db.owner_transaction(pool, owner.user_id, owner.erase_epoch) as conn:
+    async with db.owner_transaction(
+        pool, owner.user_id, owner.erase_epoch, while_erasing=True
+    ) as conn:
         await conn.execute("DELETE FROM sessions WHERE token_hash = %s", (owner.token_hash,))
 
 

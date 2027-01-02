@@ -33,12 +33,13 @@ def create_app(connection_details: str | None = None) -> FastAPI:
     # No public API docs: this turns off /docs, /redoc and /openapi.json.
     app = FastAPI(lifespan=lifespan, docs_url=None, redoc_url=None, openapi_url=None)
     errors.install(app)
-    app.include_router(account.routes(pool, security.Passwords()))
+    passwords = security.Passwords()
+    app.include_router(account.routes(pool, passwords))
     master_key = db.read_secret("device_master_key")
     app.include_router(device.routes(pool, master_key))
     app.include_router(capture.routes(pool, master_key))
     app.include_router(recall.routes(pool))
-    app.include_router(erase.routes(pool, db.read_secret("audit_key")))
+    app.include_router(erase.routes(pool, db.read_secret("audit_key"), passwords))
     app.include_router(audit.routes(pool))
 
     @app.get("/health")

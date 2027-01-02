@@ -1,17 +1,36 @@
-"""Erasing one event. Erasing everything comes next."""
+"""Erasing one event, and erasing everything."""
 
 from datetime import UTC, datetime
+from typing import Annotated
 from uuid import UUID
 
 from fastapi import APIRouter, Depends
+from pydantic import BaseModel, BeforeValidator, ConfigDict, Field
 
-from gawah import db
+from gawah import db, security
+from gawah.body import json_body
 from gawah.errors import ApiError
 from gawah.features import audit
 from gawah.features.account import SignedInOwner, require_owner
 from gawah.features.memory import update_repeats
 from gawah.rules.event import event_key
 from gawah.rules.memory import can_repeat
+
+
+# Long enough for running uploads and answers to finish.
+ERASE_WAIT_SECONDS = 30
+
+
+def _uuid(value: object) -> UUID:
+    if not isinstance(value, str):
+        raise ValueError("must be a string")
+    return UUID(value)
+
+
+class EraseEverything(BaseModel):
+    model_config = ConfigDict(strict=True, extra="forbid")
+    requestId: Annotated[UUID, BeforeValidator(_uuid)]
+    password: Annotated[str, Field(max_length=128)]
 
 
 async def erase_event(
@@ -60,9 +79,110 @@ async def erase_event(
         await audit.add_entry(conn, audit_key, owner.user_id, counts, now)
 
 
-def routes(pool: db.Pool, audit_key: str) -> APIRouter:
+async def request_erase(pool: db.Pool, owner_id: UUID, request_id: UUID, now: datetime) -> None:
+    """Saved at once, before we wait for anybody. From here every running upload is refused."""
+    async with db.erase_transaction(pool, owner_id, alone=False) as conn:
+        new = await conn.execute(
+            "INSERT INTO erase_requests (user_id, request_id, requested_at) VALUES (%s, %s, %s)"
+            " ON CONFLICT DO NOTHING",
+            (owner_id, request_id, now),
+        )
+        if new.rowcount == 1:
+            await conn.execute("UPDATE owner_state SET erase_epoch = erase_epoch + 1")
+            await conn.execute(
+                "UPDATE devices SET revoked_at = %s WHERE revoked_at IS NULL", (now,)
+            )
+
+
+async def _count_rows(conn: db.Connection) -> audit.Counts:
+    row = await (
+        await conn.execute(
+            "SELECT (SELECT count(*) FROM events), (SELECT count(*) FROM memories),"
+            " (SELECT count(*) FROM devices), (SELECT count(*) FROM answers),"
+            " (SELECT count(*) FROM entity_links)"
+        )
+    ).fetchone()
+    assert row is not None
+    return audit.Counts(*row)
+
+
+async def finish_erase(
+    pool: db.Pool, audit_key: str, owner_id: UUID, request_id: UUID, now: datetime
+) -> None:
+    """Deletes everything except the account, its sessions and the record of the erase."""
+    async with db.erase_transaction(
+        pool, owner_id, alone=True, wait_seconds=ERASE_WAIT_SECONDS
+    ) as conn:
+        counts = await _count_rows(conn)
+        entities = await (
+            await conn.execute("SELECT DISTINCT entity_id FROM entity_links")
+        ).fetchall()
+        # No WHERE: row-level security limits these to this owner. The foreign keys
+        # delete the sentences, sources, citations, tasks and switch history.
+        await conn.execute("DELETE FROM answers")
+        await conn.execute("DELETE FROM memories")
+        await conn.execute("DELETE FROM events")
+        await conn.execute("DELETE FROM devices")
+        await conn.execute("SELECT gc_entities(%s)", ([entity for (entity,) in entities],))
+        await conn.execute(
+            "UPDATE owner_state SET erased_until = greatest(erased_until, %s)", (now,)
+        )
+        mac = await audit.add_entry(conn, audit_key, owner_id, counts, now)
+        await conn.execute(
+            "UPDATE erase_requests SET finished_at = %s, audit_mac = %s WHERE request_id = %s",
+            (now, mac, request_id),
+        )
+
+
+async def erase_status(pool: db.Pool, owner_id: UUID, request_id: UUID) -> dict[str, object]:
+    async with db.erase_transaction(pool, owner_id, alone=False) as conn:
+        found = await (
+            await conn.execute(
+                "SELECT finished_at, audit_mac FROM erase_requests WHERE request_id = %s",
+                (request_id,),
+            )
+        ).fetchone()
+        if found is None:
+            raise ApiError(404, "NOT_FOUND", "Not found.")
+        finished_at, mac = found
+        receipt = (await audit.receipts(conn, mac))[0] if mac else None
+    return {
+        "requestId": str(request_id),
+        "status": "DONE" if finished_at else "PENDING",
+        "receipt": receipt,
+    }
+
+
+def routes(pool: db.Pool, audit_key: str, passwords: security.Passwords) -> APIRouter:
     router = APIRouter(prefix="/v1")
     signed_in_owner = require_owner(pool)
+    password_limit = security.AttemptLimit(most=10)
+
+    async def check_password(owner: SignedInOwner, password: str, now: datetime) -> None:
+        # A stolen token alone must not be enough to erase a life, or to guess the password.
+        password_limit.count(str(owner.user_id), now)
+        async with db.erase_transaction(pool, owner.user_id, alone=False) as conn:
+            row = await (await conn.execute("SELECT own_password_hash()")).fetchone()
+        if not await passwords.matches(password, row[0] if row else None):
+            raise ApiError(403, "WRONG_PASSWORD", "Wrong password.")
+        password_limit.forget(str(owner.user_id))
+
+    @router.post("/erasures")
+    async def erase_all(
+        owner: SignedInOwner = Depends(signed_in_owner),
+        body: EraseEverything = Depends(json_body(EraseEverything)),
+    ) -> dict[str, object]:
+        now = datetime.now(UTC)
+        await check_password(owner, body.password, now)
+        await request_erase(pool, owner.user_id, body.requestId, now)
+        await finish_erase(pool, audit_key, owner.user_id, body.requestId, now)
+        return await erase_status(pool, owner.user_id, body.requestId)
+
+    @router.get("/erasures/{request_id}")
+    async def get_erasure(
+        request_id: UUID, owner: SignedInOwner = Depends(signed_in_owner)
+    ) -> dict[str, object]:
+        return await erase_status(pool, owner.user_id, request_id)
 
     @router.delete("/events/{event_id}", status_code=204)
     async def erase_one_event(

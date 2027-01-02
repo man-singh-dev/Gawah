@@ -1,14 +1,17 @@
 """One test for each loophole in LOOPHOLES.md."""
 
+import asyncio
 import json
 import random
 from datetime import UTC, datetime, timedelta
+from uuid import uuid4
 
 import pytest
 from psycopg import sql
 
 from tests.conftest import (
     OWNER_TABLES,
+    PASSWORD,
     Owner,
     SyncConnection,
     act_as,
@@ -151,3 +154,27 @@ async def test_hostile_input(app_connection_string: str, admin: SyncConnection) 
         "SELECT count(*) FROM events WHERE device_id = %s AND payload = %s", (device.id, sql_text)
     ).fetchone()
     assert found == (1,)
+
+
+async def test_same_erase_twice(app_connection_string: str) -> None:
+    """Loophole 6: one erase request, sent 8 times at once, must run once."""
+    async with running_app(app_connection_string) as client:
+        owner = await sign_up(client, new_email())
+        device = await register_device(client, owner)
+        await device.switch("on", 0)
+        await device.upload(make_event("e-1"))
+        request = {"requestId": str(uuid4()), "password": PASSWORD}
+        replies = await asyncio.gather(
+            *(client.post("/v1/erasures", json=request, headers=owner) for _ in range(8))
+        )
+        assert [reply.status_code for reply in replies] == [200] * 8
+        receipts = (await client.get("/v1/audit", headers=owner)).json()["receipts"]
+        assert len(receipts) == 1, f"one request wrote {len(receipts)} audit entries"
+        # Everyone who asked gets the same receipt, now and later.
+        later = await client.post("/v1/erasures", json=request, headers=owner)
+        for reply in (*replies, later):
+            assert reply.json() == {
+                "requestId": request["requestId"],
+                "status": "DONE",
+                "receipt": receipts[0],
+            }

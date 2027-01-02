@@ -91,19 +91,48 @@ async def _locked_transaction(
         yield conn
 
 
+async def refuse_while_erasing(conn: Connection) -> None:
+    unfinished = await conn.execute("SELECT 1 FROM erase_requests WHERE finished_at IS NULL")
+    if await unfinished.fetchone() is not None:
+        raise EraseStarted
+
+
 @asynccontextmanager
 async def owner_transaction(
-    pool: Pool, owner_id: UUID, erase_epoch: int, *, alone: bool = False, wait_seconds: float = 5
+    pool: Pool,
+    owner_id: UUID,
+    erase_epoch: int,
+    *,
+    alone: bool = False,
+    wait_seconds: float = 5,
+    while_erasing: bool = False,
 ) -> AsyncIterator[Connection]:
     """Every read or write of an owner's data happens inside one of these.
 
     erase_epoch is the value seen when the request was signed in.
     alone=True keeps out everyone else working on this owner, as an erase needs.
+    while_erasing=True is for login and logout, which must work during an unfinished erase.
     """
     async with _locked_transaction(
         pool, owner_id, alone=alone, wait_seconds=wait_seconds
     ) as conn:
         await check_erase_epoch(conn, erase_epoch)
+        if not while_erasing:
+            await refuse_while_erasing(conn)
+        yield conn
+
+
+@asynccontextmanager
+async def erase_transaction(
+    pool: Pool, owner_id: UUID, *, alone: bool, wait_seconds: float = 5
+) -> AsyncIterator[Connection]:
+    """Only for erasing everything. It is what changes the epoch, so it does not compare it.
+
+    Otherwise a retry of the same erase would be refused because of its own first attempt.
+    """
+    async with _locked_transaction(
+        pool, owner_id, alone=alone, wait_seconds=wait_seconds
+    ) as conn:
         yield conn
 
 
