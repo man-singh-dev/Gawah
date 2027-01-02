@@ -15,6 +15,7 @@ from tests.conftest import (
     SyncConnection,
     Wearable,
     act_as,
+    make_event,
     new_email,
     register_device,
     running_app,
@@ -30,6 +31,8 @@ OWNER_ENDPOINTS = {
     ("POST", "/v1/devices/{device_id}/secret"),
     ("DELETE", "/v1/devices/{device_id}"),
     ("POST", "/v1/questions"),
+    ("GET", "/v1/questions/{question_id}"),
+    ("GET", "/v1/events"),
 }
 DEVICE_ENDPOINTS = {("PUT", "/v1/devices/{device_id}/switch"), ("POST", "/v1/events:batch")}
 
@@ -48,13 +51,22 @@ async def test_tenant_isolation(app_connection_string: str, admin: SyncConnectio
         bilal = await sign_up(client, bilal_email)
         asha_device = await register_device(client, asha)
         bilal_device = await register_device(client, bilal)
-        for method, path in OWNER_ENDPOINTS:
-            path = path.format(device_id=asha_device.id)
+        await asha_device.switch("on", 0)
+        await asha_device.upload(make_event("e-1"))
+        asked = await client.post(
+            "/v1/questions",
+            json={"text": "What did I decide?", "askedAt": "2026-06-02T10:00:00+05:30"},
+            headers=asha,
+        )
+        assert asked.json()["status"] == "ANSWERED"
+        question_id = asked.json()["questionId"]
+        for method, template in OWNER_ENDPOINTS:
+            path = template.format(device_id=asha_device.id, question_id=question_id)
             for headers in ({}, {"Authorization": "Bearer wrong"}, {"Authorization": PASSWORD}):
                 reply = await client.request(method, path, headers=headers)
                 assert (reply.status_code, reply.json()["code"]) == (401, "NOT_SIGNED_IN")
-            # Bilal names Asha's device. The answer is the same as for one that does not exist.
-            if asha_device.id in path:
+            # Bilal names something of Asha's. The answer is the same as if it did not exist.
+            if path != template:
                 reply = await client.request(method, path, headers=bilal)
                 assert (reply.status_code, reply.json()["code"]) == (404, "NOT_FOUND")
         for method, path in DEVICE_ENDPOINTS:
@@ -71,8 +83,13 @@ async def test_tenant_isolation(app_connection_string: str, admin: SyncConnectio
         assert reply.status_code == 404
         devices = (await client.get("/v1/devices", headers=bilal)).json()["devices"]
         assert [found["deviceId"] for found in devices] == [bilal_device.id]
+        assert (await client.get("/v1/events", headers=bilal)).json()["events"] == []
+        asha_events = (await client.get("/v1/events", headers=asha)).json()["events"]
+        assert len(asha_events) == 1
+        stolen = await client.get(f"/v1/events?before={asha_events[0]['eventId']}", headers=bilal)
+        assert stolen.status_code == 404
         # Asha's device is untouched and still answers to its own secret.
-        assert (await asha_device.switch("on", 0)).json() == {"state": "on", "version": 1}
+        assert (await asha_device.switch("on", 1)).json() == {"state": "on", "version": 2}
 
         # Bilal's logout ends Bilal's session at once, and only that one.
         assert (await client.post("/v1/logout", headers=bilal)).status_code == 204

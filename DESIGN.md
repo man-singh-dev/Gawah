@@ -304,11 +304,14 @@ Errors share one shape: `{"code", "message", "retryable", "requestId"}`. Two err
 | `PUT /v1/devices/{id}/switch` | that device | `{"state":"on","version":4}` |
 | `POST /v1/events:batch` | device | Send up to 200 events |
 | `GET /v1/events`, `DELETE /v1/events/{id}` | owner | Timeline by capture time, erase one |
-| `GET /v1/memories` | owner | Memories with sources |
 | `POST /v1/questions`, `GET /v1/questions/{id}` | owner | Ask, reopen |
 | `POST /v1/exports`, `GET /v1/exports/{id}`, `GET /v1/exports/{id}/file` | owner | Start, check, download |
 | `POST /v1/erasures`, `GET /v1/erasures/{id}` | owner | Erase everything, check |
 | `GET /v1/audit` | owner | Erase receipts |
+
+There is no list of all memories. We left it out to save time: answers already show memories with their sources.
+
+The timeline returns 50 events at a time. Pass the last event's ID as `?before=` to load older ones.
 
 Owner requests use `Authorization: Bearer <token>`. Device requests use `Authorization: Gawah-HMAC device=<id>, ts=<unix seconds>, sig=<hex>`. The signed text is method, path, device ID, timestamp and the hex SHA-256 of the body, one per line. The key is the secret exactly as it was shown.
 

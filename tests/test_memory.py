@@ -268,6 +268,9 @@ async def test_answers_have_witnesses(app_connection_string: str, admin: SyncCon
             assert isinstance(citations, list)
             assert {(each["quote"], each["matchedOn"]) for each in citations} == expected, text
             assert reply["status"] == ("ANSWERED" if expected else "NO_SUPPORT")
+            # Opened again later, it is written again and comes out the same.
+            again = await client.get(f"/v1/questions/{reply['questionId']}", headers=asha)
+            assert again.json() == reply
             for quote, _ in expected - {(water, None)}:
                 assert quote in str(reply["answer"])
         assert (await ask("What did I decide last Tuesday?"))["interpretedRange"] == {
@@ -275,6 +278,13 @@ async def test_answers_have_witnesses(app_connection_string: str, admin: SyncCon
             "to": "2025-12-30",
         }
         assert (await ask("What did I say?"))["status"] == "NEEDS_DETAIL"
+
+        # The timeline goes by capture time, not by arrival.
+        events = (await client.get("/v1/events", headers=asha)).json()["events"]
+        newest_first = sorted(said_by_asha, reverse=True)
+        assert [event["capturedAt"] for event in events] == newest_first
+        older = await client.get(f"/v1/events?before={events[2]['eventId']}", headers=asha)
+        assert older.json()["events"] == events[3:]
         assert (await ask("yesterday", "0001-01-01T00:00:00+05:30"))["code"] == "TIME_OUT_OF_RANGE"
     # The quotes are not saved with the answer.
     assert "Pune job" not in str(admin.execute("SELECT answers::text FROM answers").fetchall())

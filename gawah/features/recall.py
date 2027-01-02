@@ -1,4 +1,4 @@
-"""Answering a question from the owner's own memories."""
+"""Answering questions from the owner's own memories, and the timeline of their events."""
 
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta, timezone
@@ -19,6 +19,7 @@ from gawah.rules.text import split_sentences
 from gawah.rules.time import check_time
 
 MOST_MEMORIES = 20
+EVENTS_PER_PAGE = 50
 # "Last month" can point 62 days back and "next Friday" 7 days ahead. Words said
 # further away than this cannot talk about the days in the question.
 DAYS_BACK, DAYS_AHEAD = timedelta(days=62), timedelta(days=7)
@@ -182,12 +183,74 @@ async def ask(
     return _reply(saved, witnesses)
 
 
+async def reopen(pool: db.Pool, owner: SignedInOwner, answer_id: UUID) -> dict[str, object]:
+    """Writes the answer again from the citations that are left."""
+    async with db.owner_transaction(pool, owner.user_id, owner.erase_epoch) as conn:
+        found = await (
+            await conn.execute(
+                "SELECT question, asked_at, utc_offset_minutes, status, more_found, still_building"
+                " FROM answers WHERE id = %s",
+                (answer_id,),
+            )
+        ).fetchone()
+        if found is None:
+            raise ApiError(404, "NOT_FOUND", "Not found.")
+        witnesses = await _load_witnesses(conn, answer_id)
+    text, asked_at, offset, status, more_found, still_building = found
+    asked_at = asked_at.astimezone(timezone(timedelta(minutes=offset)))
+    return _reply(
+        SavedAnswer(answer_id, text, asked_at, status, more_found, still_building), witnesses
+    )
+
+
+async def timeline(
+    pool: db.Pool, owner: SignedInOwner, before: UUID | None
+) -> dict[str, object]:
+    """Newest first. To load older events, pass the last event's ID as "before"."""
+    async with db.owner_transaction(pool, owner.user_id, owner.erase_epoch) as conn:
+        start = None
+        if before is not None:
+            start = await (
+                await conn.execute(
+                    "SELECT captured_at, device_id, sequence, event_id FROM events"
+                    " WHERE public_id = %s",
+                    (before,),
+                )
+            ).fetchone()
+            if start is None:
+                raise ApiError(404, "NOT_FOUND", "Not found.")
+        rows = await (
+            await conn.execute(
+                "SELECT public_id, device_id, captured_at, utc_offset_minutes, payload FROM events"
+                " WHERE %s::timestamptz IS NULL OR (captured_at, device_id, sequence, event_id)"
+                "  < (%s::timestamptz, %s::uuid, %s::bigint, %s::text)"
+                " ORDER BY captured_at DESC, device_id DESC, sequence DESC, event_id DESC LIMIT %s",
+                (start and start[0], *(start or (None,) * 4), EVENTS_PER_PAGE + 1),
+            )
+        ).fetchall()
+    page = rows[:EVENTS_PER_PAGE]
+    return {
+        "events": [
+            {
+                "eventId": str(event_id),
+                "deviceId": str(device_id),
+                "capturedAt": captured_at.astimezone(
+                    timezone(timedelta(minutes=offset))
+                ).isoformat(),
+                "text": text,
+            }
+            for event_id, device_id, captured_at, offset, text in page
+        ],
+        "before": str(page[-1][0]) if len(rows) > EVENTS_PER_PAGE else None,
+    }
+
+
 def routes(pool: db.Pool) -> APIRouter:
-    router = APIRouter(prefix="/v1/questions")
+    router = APIRouter(prefix="/v1")
     signed_in_owner = require_owner(pool)
     turns = security.Turns(at_once=3, wait_seconds=5)
 
-    @router.post("")
+    @router.post("/questions")
     async def ask_question(
         owner: SignedInOwner = Depends(signed_in_owner), body: Ask = Depends(json_body(Ask))
     ) -> dict[str, object]:
@@ -196,5 +259,17 @@ def routes(pool: db.Pool) -> APIRouter:
             raise ApiError(422, asked_at, "Check these fields: askedAt.")
         async with turns.take():
             return await ask(pool, owner, body.text, asked_at)
+
+    @router.get("/questions/{question_id}")
+    async def reopen_question(
+        question_id: UUID, owner: SignedInOwner = Depends(signed_in_owner)
+    ) -> dict[str, object]:
+        return await reopen(pool, owner, question_id)
+
+    @router.get("/events")
+    async def get_events(
+        before: UUID | None = None, owner: SignedInOwner = Depends(signed_in_owner)
+    ) -> dict[str, object]:
+        return await timeline(pool, owner, before)
 
     return router
