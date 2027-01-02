@@ -1,0 +1,73 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Gawah</title>
+<link rel="icon" href="data:,">
+<link rel="stylesheet" href="style.css">
+<script type="module" src="app.js"></script>
+</head>
+<body>
+<header class="caption">
+  <h1>Gawah</h1>
+  <p>No memory without a witness.</p>
+  <div id="account" hidden>
+    <span id="signed-in-as"></span>
+    <button type="button" id="log-out" class="plain">Log out</button>
+  </div>
+</header>
+<p id="notice" role="status"></p>
+
+<main id="signed-out">
+  <form id="sign-in" class="sheet">
+    <h2>Open your record</h2>
+    <label for="email">Email</label>
+    <input id="email" type="email" autocomplete="username" required>
+    <label for="password">Password</label>
+    <input id="password" type="password" autocomplete="current-password" minlength="8" maxlength="128" aria-describedby="password-help" required>
+    <p id="password-help" class="help">At least 8 characters.</p>
+    <p id="sign-in-problem" class="problem" role="alert"></p>
+    <div class="actions">
+      <button type="submit" value="login">Log in</button>
+      <button type="submit" value="signup" class="plain">Create account</button>
+    </div>
+  </form>
+</main>
+
+<main id="signed-in" hidden>
+  <section id="wearable" aria-labelledby="wearable-title">
+    <h2 id="wearable-title">The wearable</h2>
+    <div id="no-wearable">
+      <p>This page can act as your Chronis wearable. It signs its own requests, like the real one.</p>
+      <ul id="devices"></ul>
+      <button type="button" id="register">Register a new wearable</button>
+    </div>
+    <div id="has-wearable" hidden>
+      <button type="button" id="switch" role="switch" aria-checked="false" aria-describedby="switch-state">
+        <span class="track"><span class="knob"></span></span>
+        <span id="switch-state"></span>
+      </button>
+      <p class="help"><span id="device-name"></span>. Its secret lives only in this page. After a reload, connect it again.</p>
+      <form id="speak">
+        <label for="words">What it hears</label>
+        <textarea id="words" rows="4" aria-describedby="words-help" required></textarea>
+        <p id="words-help" class="help">Each line is sent as its own event.</p>
+        <label for="said-at">When it was said</label>
+        <input id="said-at" type="datetime-local" aria-describedby="said-at-help">
+        <p id="said-at-help" class="help">Leave empty for now.</p>
+        <button type="submit">Send</button>
+      </form>
+    </div>
+    <p id="wearable-problem" class="problem" role="alert"></p>
+  </section>
+
+  <section id="sent" class="sheet" aria-labelledby="sent-title">
+    <h2 id="sent-title">Sent from this wearable</h2>
+    <p id="nothing-sent" class="help">Nothing yet. Turn the wearable on, then type what it hears.</p>
+    <ol id="sent-lines" class="transcript"></ol>
+    <button type="button" id="resend" class="plain" hidden>Send the unconfirmed lines again</button>
+  </section>
+</main>
+</body>
+</html>

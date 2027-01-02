@@ -8,7 +8,7 @@ from contextlib import asynccontextmanager
 import psycopg
 from fastapi import FastAPI
 
-from gawah import db, errors, security
+from gawah import db, errors, security, web
 from gawah.features import account, audit, capture, device, erase, export, recall
 
 log = logging.getLogger("gawah")
@@ -53,4 +53,5 @@ def create_app(connection_details: str | None = None) -> FastAPI:
             raise errors.database_unavailable() from None
         return {"status": "ok"}
 
+    web.install(app)
     return app

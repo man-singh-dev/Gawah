@@ -17,6 +17,7 @@ CMD ["sh", "-c", "mypy && pytest"]
 FROM base AS runtime
 COPY gawah ./gawah
 COPY migrations ./migrations
+COPY web ./web
 RUN useradd --uid 10001 --no-create-home --shell /usr/sbin/nologin gawah
 USER gawah
 ENTRYPOINT ["python", "-m", "gawah"]

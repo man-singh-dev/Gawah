@@ -113,6 +113,7 @@ services:
       - ./gawah:/app/gawah:ro
       - ./migrations:/app/migrations:ro
       - ./tests:/app/tests:ro
+      - ./web:/app/web:ro
     depends_on:
       db-test:
         condition: service_healthy

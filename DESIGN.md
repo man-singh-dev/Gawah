@@ -359,7 +359,7 @@ The look comes from a **court transcript**: numbered lines, wide margins and exh
 
 "No support" is a normal answer, not an error. Everything works by keyboard, status changes are announced to screen readers, and reduced motion is respected.
 
-The page also acts as the demo wearable and signs requests with the browser's Web Crypto, which needs `localhost` or HTTPS. The device secret stays in memory, so after a reload you paste it or rotate it.
+The page also acts as the demo wearable and signs requests with the browser's Web Crypto, which needs `localhost` or HTTPS. The device secret and the login token stay in memory, so after a reload you log in and connect the wearable again. That gives it a new secret, because the server never shows the old one twice.
 
 ## 9. Security and privacy limits
 

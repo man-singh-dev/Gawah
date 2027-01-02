@@ -2,6 +2,7 @@
 !gawah
 !migrations
 !tests
+!web
 !pyproject.toml
 !uv.lock
 **/__pycache__

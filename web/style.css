@@ -1,0 +1,82 @@
+@font-face { font-family: "Courier Prime"; src: url("fonts/courier-prime-latin-400-normal.woff2") format("woff2"); font-display: swap; }
+@font-face { font-family: "Courier Prime"; font-weight: 700; src: url("fonts/courier-prime-latin-700-normal.woff2") format("woff2"); font-display: swap; }
+@font-face { font-family: "Public Sans"; src: url("fonts/public-sans-latin-400-normal.woff2") format("woff2"); font-display: swap; }
+@font-face { font-family: "Public Sans"; font-weight: 600; src: url("fonts/public-sans-latin-600-normal.woff2") format("woff2"); font-display: swap; }
+
+:root {
+  --paper: #F3F1E7;
+  --ink: #1E2A2F;
+  --soft-ink: #56625F;
+  --rule: #C9CDBF;
+  --stamp-red: #A8321F; /* Only for erase and switch-off. */
+  --file-green: #2F6B4F; /* Only for switch-on. */
+  --words: "Courier Prime", "Courier New", monospace; /* The owner's words. Ours are never in this face. */
+  --line: 1.75rem;
+}
+* { box-sizing: border-box; }
+[hidden] { display: none !important; }
+body { margin: 0 auto; max-width: 74rem; padding: 0 1.5rem 4rem; background: var(--paper); color: var(--ink); font: 1rem/1.55 "Public Sans", system-ui, sans-serif; }
+h1, h2, p, ol, ul { margin: 0; padding: 0; }
+h1 { font-size: 1.75rem; line-height: 1.2; }
+h2 { font-size: 1.125rem; margin-bottom: 1rem; }
+ol, ul { list-style: none; }
+
+.caption { display: flex; flex-wrap: wrap; align-items: baseline; gap: .25rem 1rem; padding: 1.5rem 0 1rem; border-bottom: 3px double var(--ink); }
+.caption p { color: var(--soft-ink); }
+#account { margin-left: auto; display: flex; align-items: baseline; gap: 1rem; overflow-wrap: anywhere; }
+#notice { min-height: 2.5rem; padding: .5rem 0; color: var(--soft-ink); }
+
+button, input, textarea { font: inherit; color: inherit; }
+button { padding: .55rem 1.1rem; border: 1px solid var(--ink); border-radius: 2px; background: var(--ink); color: var(--paper); font-weight: 600; white-space: nowrap; cursor: pointer; }
+button.plain { background: none; color: var(--ink); }
+button:hover { text-decoration: underline; text-underline-offset: .2em; }
+button[aria-disabled="true"] { opacity: .6; cursor: progress; }
+:focus-visible { outline: 3px solid var(--ink); outline-offset: 3px; }
+label { display: block; margin: 1rem 0 .3rem; font-weight: 600; }
+input, textarea { width: 100%; padding: .55rem .7rem; border: 1px solid var(--soft-ink); border-radius: 2px; background: #FBFAF4; }
+textarea { font-family: var(--words); line-height: var(--line); resize: vertical; }
+.help { margin-top: .3rem; color: var(--soft-ink); font-size: .9rem; }
+.problem { margin-top: .75rem; font-weight: 600; }
+.problem:empty { display: none; }
+.actions { display: flex; flex-wrap: wrap; gap: .75rem; margin-top: 1.25rem; }
+
+/* Court paper: a double line down the left, with the line numbers outside it. */
+.sheet { position: relative; padding: 1.5rem 0 2rem 4.5rem; }
+.sheet::before { content: ""; position: absolute; inset: 0 auto 0 3.25rem; border-left: 3px double var(--rule); }
+#sign-in { max-width: 30rem; margin: 2rem auto 0; }
+
+#signed-in { display: grid; grid-template-columns: 21rem minmax(0, 1fr); gap: 2.5rem; align-items: start; }
+#wearable { padding-top: 1.5rem; }
+#devices { margin: 1rem 0; }
+#devices li { display: flex; align-items: center; justify-content: space-between; gap: 1rem; padding: .6rem 0; border-top: 1px solid var(--rule); }
+#register { margin-top: .5rem; }
+
+#switch { display: flex; white-space: normal; align-items: center; gap: 1.1rem; width: 100%; min-height: 7rem; padding: 1.1rem; border: 2px solid var(--stamp-red); background: none; color: var(--stamp-red); font-size: 1.2rem; line-height: 1.35; text-align: left; }
+#switch[aria-checked="true"] { border-color: var(--file-green); color: var(--file-green); }
+#switch:hover { text-decoration: none; background: #FBFAF4; }
+.track { flex: none; width: 2.5rem; height: 4.5rem; padding: .25rem; border: 2px solid currentColor; border-radius: 1.25rem; }
+.knob { display: block; width: 100%; height: 1.75rem; border-radius: 1rem; background: currentColor; transform: translateY(1.95rem); transition: transform .18s ease-out; }
+#switch[aria-checked="true"] .knob { transform: none; }
+#switch + .help { margin-top: .9rem; }
+#speak button { margin-top: 1rem; }
+
+.transcript { counter-reset: line; }
+.transcript > li { position: relative; display: grid; grid-template-columns: 12rem minmax(0, 1fr); gap: 0 1rem; padding: .45rem 0; border-bottom: 1px solid var(--rule); line-height: var(--line); }
+.transcript > li::before { counter-increment: line; content: counter(line); position: absolute; top: .55rem; left: -4.5rem; width: 2.75rem; color: var(--soft-ink); font-size: .85rem; text-align: right; }
+.transcript time { color: var(--soft-ink); font-size: .9rem; }
+.transcript .words { font-family: var(--words); font-size: 1.05rem; overflow-wrap: anywhere; white-space: pre-wrap; }
+.transcript .result { grid-column: 2; font-size: .9rem; }
+.transcript .refused .words { color: var(--soft-ink); text-decoration: line-through; }
+#resend { margin-top: 1rem; }
+
+@media (max-width: 52rem) {
+  body { padding: 0 1rem 3rem; }
+  #signed-in { grid-template-columns: minmax(0, 1fr); gap: 1.5rem; }
+  #account { margin-left: 0; width: 100%; justify-content: space-between; }
+  .sheet { padding-left: 2.75rem; }
+  .sheet::before { left: 2rem; }
+  .transcript > li { grid-template-columns: minmax(0, 1fr); }
+  .transcript > li::before { left: -2.75rem; width: 1.6rem; }
+  .transcript .result { grid-column: 1; }
+}
+@media (prefers-reduced-motion: reduce) { * { transition: none !important; } }
