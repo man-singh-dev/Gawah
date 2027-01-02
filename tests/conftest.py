@@ -229,7 +229,8 @@ def create_owner(admin: SyncConnection) -> Owner:
             (owner.user, owner.memory),
         )
         admin.execute(
-            "INSERT INTO memory_sources (user_id, memory_id, event_pk) VALUES (%s, %s, %s)",
+            "INSERT INTO memory_sources (user_id, memory_id, event_pk, place)"
+            " VALUES (%s, %s, %s, 0)",
             (owner.user, owner.memory, event_pk),
         )
         admin.execute(

@@ -424,7 +424,7 @@ A small set on purpose: one test for each loophole or decision in README.md, plu
 - [x] `test_witness_required`: a memory with no source cannot be committed
 - [x] `test_repeat_days`: 1, 15 and 30 December repeat, 1, 15 and 31 do not, nor does three times in one day
 - [x] `test_sentence_kinds`: which sentences are decisions and intentions, and which only look like one
-- [ ] `test_late_event`: every arrival order gives identical memories
+- [x] `test_late_event`: every arrival order gives identical memories
 - [x] `test_last_tuesday`: every row of the time table, plus midnight and offset edges
 
 **`test_erase_export.py`**

@@ -1,14 +1,20 @@
 """Memories, time phrases and citations."""
 
-from datetime import date, timedelta
+from datetime import UTC, date, datetime, timedelta
+from itertools import permutations
+from uuid import UUID
 
 import psycopg
 import pytest
 
+from gawah import db
+from gawah.features import account, capture, device
+from gawah.features.memory import derive_waiting
+from gawah.rules.event import check_event
 from gawah.rules.memory import repeat_days
 from gawah.rules.text import split_sentences
 from gawah.rules.time import find_dates, parse_time
-from tests.conftest import Owner, SyncConnection, act_as
+from tests.conftest import Owner, SyncConnection, act_as, new_email
 
 
 @pytest.mark.parametrize(
@@ -81,3 +87,70 @@ def test_repeat_days(days_said: list[int], proof: set[int]) -> None:
 )
 def test_sentence_kinds(text: str, sentences: list[tuple[str, str | None]]) -> None:
     assert [(found.quote, found.kind) for found in split_sentences(text)] == sentences
+
+
+async def new_device(pool: db.Pool, admin: SyncConnection) -> device.SignedRequest:
+    """An owner with a device that is on. Skips the slow password hash."""
+    now, email = datetime.now(UTC), new_email()
+    await account.create_account(pool, email, "not a real hash", now)
+    row = admin.execute("SELECT id FROM users WHERE email = %s", (email,)).fetchone()
+    assert row is not None
+    device_id = await device.register(pool, account.SignedInOwner(row[0], 0, b""), now)
+    signed = device.SignedRequest(row[0], device_id, 1, 0, b"")
+    await device.change_switch(pool, signed, device.SwitchChange(state="on", version=0), now)
+    return signed
+
+
+def saved_memories(admin: SyncConnection, owner: UUID) -> dict[UUID, tuple[str, set[str]]]:
+    rows = admin.execute(
+        "SELECT memories.id, kind, array_agg(event_id || ':' || place) FROM memories"
+        " JOIN memory_sources ON memory_id = memories.id JOIN events ON events.id = event_pk"
+        " WHERE memories.user_id = %s GROUP BY memories.id, kind",
+        (owner,),
+    )
+    return {memory: (kind, set(sources)) for memory, kind, sources in rows}
+
+
+async def test_late_event(pool: db.Pool, admin: SyncConnection) -> None:
+    now = datetime.now(UTC)
+    said = {
+        "day-1": "I should drink more water.",
+        "day-15": "i should drink more WATER",
+        "day-30": "I should drink more water!",
+        "day-16": "I decided to go. I should drink more water.",
+    }
+    events = [
+        check_event(name, 1, f"2025-12-{int(name[4:]):02}T10:00:00+05:30", text, now)
+        for name, text in said.items()
+    ]
+    expected = [
+        ("DECISION", {"day-16:0"}),
+        ("REPEAT", {"day-1:0", "day-15:0", "day-16:1", "day-30:0"}),
+    ]
+    for arrival_order in permutations(events):
+        signed = await new_device(pool, admin)
+        for event in arrival_order:
+            await capture.store_batch(pool, signed, [event], now)
+            assert await derive_waiting(pool, signed.user_id, 0) is False
+        found = saved_memories(admin, signed.user_id)
+        assert sorted(found.values(), key=lambda memory: memory[0]) == expected
+
+    # Building everything again keeps the same IDs, and the citations that point to them.
+    with admin.transaction():
+        admin.execute(
+            "WITH answer AS (INSERT INTO answers (user_id, id) VALUES (%s, gen_random_uuid())"
+            " RETURNING user_id, id) INSERT INTO answer_citations"
+            " SELECT user_id, answer.id, memory_id, event_pk"
+            " FROM answer JOIN memory_sources USING (user_id)",
+            (signed.user_id,),
+        )
+        admin.execute(
+            "INSERT INTO derive_tasks SELECT user_id, id FROM events WHERE user_id = %s",
+            (signed.user_id,),
+        )
+    await derive_waiting(pool, signed.user_id, 0)
+    assert saved_memories(admin, signed.user_id) == found
+    citations = admin.execute(
+        "SELECT count(*) FROM answer_citations WHERE user_id = %s", (signed.user_id,)
+    ).fetchone()
+    assert citations == (5,)
