@@ -46,7 +46,7 @@
     <div id="has-wearable" hidden>
       <button type="button" id="switch" role="switch" aria-checked="false" aria-describedby="switch-state">
         <span class="track"><span class="knob"></span></span>
-        <span id="switch-state"></span>
+        <span id="switch-state" class="label"></span>
       </button>
       <p class="help"><span id="device-name"></span>. Its secret lives only in this page. After a reload, connect it again.</p>
       <form id="speak">
@@ -60,14 +60,44 @@
       </form>
     </div>
     <p id="wearable-problem" class="problem" role="alert"></p>
+    <section id="sent" aria-labelledby="sent-title" hidden>
+      <h3 id="sent-title">Sent from this wearable</h3>
+      <ol id="sent-lines" tabindex="0" aria-labelledby="sent-title"></ol>
+      <button type="button" id="resend" class="plain" hidden>Send the unconfirmed lines again</button>
+    </section>
   </section>
 
-  <section id="sent" class="sheet" aria-labelledby="sent-title">
-    <h2 id="sent-title">Sent from this wearable</h2>
-    <p id="nothing-sent" class="help">Nothing yet. Turn the wearable on, then type what it hears.</p>
-    <ol id="sent-lines" class="transcript"></ol>
-    <button type="button" id="resend" class="plain" hidden>Send the unconfirmed lines again</button>
-  </section>
+  <div id="record">
+    <section aria-labelledby="ask-title">
+      <h2 id="ask-title">Ask your record</h2>
+      <form id="ask">
+        <label for="question">Your question</label>
+        <div class="ask-row">
+          <input id="question" maxlength="1000" autocomplete="off" aria-describedby="question-help" required>
+          <button type="submit">Ask</button>
+        </div>
+        <p id="question-help" class="help">For example: What did I decide last Tuesday? What did I promise Ravi? What do I keep saying?</p>
+      </form>
+      <p id="record-problem" class="problem" role="alert"></p>
+      <article id="answer" tabindex="-1" aria-labelledby="asked" hidden>
+        <div>
+          <h3 id="asked"></h3>
+          <ul id="answer-lines"></ul>
+          <p id="answer-notes" class="help"></p>
+        </div>
+        <aside id="witness-side" aria-labelledby="witness-title">
+          <h3 id="witness-title">Witnesses</h3>
+          <ul id="witnesses"></ul>
+        </aside>
+      </article>
+    </section>
+    <section class="sheet" aria-labelledby="transcript-title">
+      <h2 id="transcript-title">Transcript</h2>
+      <p id="nothing-said" class="help">Nothing on record yet. Turn the wearable on, then type what it hears.</p>
+      <div id="days"></div>
+      <button type="button" id="older" class="plain" hidden>Show older lines</button>
+    </section>
+  </div>
 </main>
 </body>
 </html>

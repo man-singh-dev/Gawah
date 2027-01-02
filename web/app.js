@@ -1,4 +1,6 @@
-import { Problem, call, setToken } from "./api.js";
+import { call, setToken } from "./api.js";
+import { $, clockOf, dayOf, element, onSignedOut, showDay, whileBusy, withOffset } from "./page.js";
+import { clearRecord, loadTranscript } from "./record.js";
 import { Wearable } from "./wearable.js";
 
 const EVENTS_PER_BATCH = 200;
@@ -14,39 +16,9 @@ const RESULTS = {
   PAYLOAD_TOO_LARGE: "Refused. This line is too long. Split it into shorter ones.",
 };
 
-const $ = (id) => document.getElementById(id);
 let wearable = null;
 let sentLines = []; // What this page sent, oldest first, with the result of each line.
 let nextSequence = 0;
-
-function element(tag, className, text) {
-  const made = document.createElement(tag);
-  if (className) made.className = className;
-  // textContent, never innerHTML: these can be anybody's words.
-  if (text !== undefined) made.textContent = text;
-  return made;
-}
-
-// Runs one action at a time per button, and shows what is happening while we wait.
-async function whileBusy(button, label, problemPlace, action) {
-  if (button.getAttribute("aria-disabled") === "true") return;
-  const shown = button.id === "switch" ? $("switch-state") : button;
-  const before = shown.textContent;
-  button.setAttribute("aria-disabled", "true");
-  shown.textContent = label;
-  $(problemPlace).textContent = "";
-  try {
-    await action();
-  } catch (problem) {
-    if (!(problem instanceof Problem)) throw problem;
-    if (problem.code === "NOT_SIGNED_IN") signOut("You were signed out. Log in again.");
-    else $(problemPlace).textContent = problem.message;
-  } finally {
-    button.removeAttribute("aria-disabled");
-    shown.textContent = before;
-    showWearable();
-  }
-}
 
 // --- Account
 
@@ -55,12 +27,16 @@ function signOut(message) {
   wearable = null;
   sentLines = [];
   showSentLines();
+  showWearable();
+  clearRecord();
   for (const id of ["signed-in", "account"]) $(id).hidden = true;
   $("signed-out").hidden = false;
   $("password").value = "";
   $("notice").textContent = message;
   $("email").focus();
 }
+
+onSignedOut(() => signOut("You were signed out. Log in again."));
 
 $("sign-in").addEventListener("submit", (event) => {
   event.preventDefault();
@@ -74,7 +50,7 @@ $("sign-in").addEventListener("submit", (event) => {
     $("signed-out").hidden = true;
     for (const id of ["signed-in", "account"]) $(id).hidden = false;
     $("notice").textContent = "";
-    await showDevices();
+    await Promise.all([showDevices(), loadTranscript()]);
   });
 });
 
@@ -134,6 +110,7 @@ $("register").addEventListener("click", (event) =>
 
 $("switch").addEventListener("click", (event) => {
   const wanted = wearable.isOn ? "off" : "on";
+  // showWearable last: whileBusy puts the old label back, and the state may have changed.
   whileBusy(event.currentTarget, `Turning ${wanted}…`, "wearable-problem", async () => {
     try {
       await wearable.turn(wanted);
@@ -148,35 +125,23 @@ $("switch").addEventListener("click", (event) => {
       if (real?.state !== wanted) throw problem;
     }
     $("notice").textContent = `The server confirmed it: the switch is ${wanted}.`;
-  });
+  }).then(showWearable);
 });
 
 // --- Sending
 
-// The server needs the offset from UTC, to know which day it was for the owner.
-function withOffset(date) {
-  const pad = (number) => String(Math.trunc(number)).padStart(2, "0");
-  const offset = -date.getTimezoneOffset();
-  const day = [date.getFullYear(), pad(date.getMonth() + 1), pad(date.getDate())].join("-");
-  const time = [pad(date.getHours()), pad(date.getMinutes()), pad(date.getSeconds())].join(":");
-  // With milliseconds. Words said just after switching on would otherwise look older than the switch.
-  const millis = String(date.getMilliseconds()).padStart(3, "0");
-  return `${day}T${time}.${millis}${offset < 0 ? "-" : "+"}${pad(Math.abs(offset) / 60)}:${pad(Math.abs(offset) % 60)}`;
-}
-
 function showSentLines() {
-  $("nothing-sent").hidden = sentLines.length > 0;
+  $("sent").hidden = sentLines.length === 0;
   $("sent-lines").replaceChildren(
     ...sentLines.map(({ event, result, failed }) => {
       const line = element("li");
-      const time = element("time", "", new Date(event.capturedAt).toLocaleString([], { day: "numeric", month: "short", year: "numeric", hour: "2-digit", minute: "2-digit" }));
-      time.dateTime = event.capturedAt;
-      const what = element("div", result.startsWith("Refused") ? "refused" : "");
-      what.append(element("p", "words", event.text), element("p", "result", failed ? `Not confirmed. ${result}` : result));
-      line.append(time, what);
+      if (result.startsWith("Refused")) line.className = "refused";
+      const when = `${showDay(dayOf(event.capturedAt))}, ${clockOf(event.capturedAt)}`;
+      line.append(element("p", "help", when), element("p", "words", event.text), element("p", "result", failed ? `Not confirmed. ${result}` : result));
       return line;
     }),
   );
+  $("sent-lines").scrollTop = $("sent-lines").scrollHeight; // The newest line is at the bottom.
   $("resend").hidden = !sentLines.some((line) => line.failed);
 }
 
@@ -202,6 +167,7 @@ async function upload(lines) {
   }
   const stored = lines.filter((line) => line.result === RESULTS.stored).length;
   $("notice").textContent = `${stored} of ${lines.length} stored.`;
+  if (stored > 0) await loadTranscript();
 }
 
 $("speak").addEventListener("submit", (event) => {
