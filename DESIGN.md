@@ -30,14 +30,14 @@ docker compose run --rm test         # all tests, against a real PostgreSQL
 
 On first start, a small setup container creates random keys and database passwords in a Docker volume. Nothing secret is in the repository, and there are no default passwords. Deleting that volume makes every registered device invalid.
 
-Each seed run creates new users, because an erased owner correctly refuses old events. The seed command prints the demo logins. What it creates, all dated around Friday 1 January 2027:
+Each seed run creates new users, because an erased owner correctly refuses old events. The seed command prints the demo logins. The dates count back from the day you run it, so "last Tuesday" always works. Run on Friday 1 January 2027, it creates:
 
 | Seeded data | What it shows |
 |---|---|
 | Asha, Tue 29 Dec: "I decided to take the Pune job." | "What did I decide last Tuesday?" gives a cited answer |
-| Asha, 3, 15 and 30 Dec: "I should drink more water." | A repeat: 3 days inside 30 |
-| Asha, 1 Nov, 15 Nov and 1 Dec: "I need to stretch." | Not a repeat: those dates span 31 calendar days |
-| Asha, 22 Dec: "I will call Ravi about the flat.", sent last | A late event lands in its correct place |
+| Asha, 2, 14 and 29 Dec: "I should drink more water." | A repeat: 3 days inside 30 |
+| Asha, 31 Oct, 14 Nov and 30 Nov: "I need to stretch." | Not a repeat: those dates span 31 calendar days |
+| Asha, 21 Dec: "I will call Ravi about the flat.", sent last | A late event lands in its correct place |
 | Bilal: "I decided to lend Ravi the camera." | Both users mention Ravi. Asha asking about a camera gets "no support" |
 
 ## 2. Architecture

@@ -1,13 +1,14 @@
-"""Run with: python -m gawah setup, migrate, api, worker or verify-audit."""
+"""Run with: python -m gawah setup, migrate, api, worker, seed or verify-audit."""
 
 import asyncio
 import logging
 import sys
+from datetime import datetime
 
 import psycopg
 import uvicorn
 
-from gawah import db, setup, worker
+from gawah import db, seed, setup, worker
 from gawah.features import audit
 
 
@@ -47,10 +48,12 @@ def main() -> None:
             )
         case ["worker"]:
             asyncio.run(worker.run())
+        case ["seed"]:
+            seed.seed(datetime.now(seed.INDIA).date())
         case ["verify-audit"]:
             verify_audit()
         case _:
-            sys.exit("usage: python -m gawah setup|migrate|api|worker|verify-audit")
+            sys.exit("usage: python -m gawah setup|migrate|api|worker|seed|verify-audit")
 
 
 if __name__ == "__main__":
