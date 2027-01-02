@@ -77,6 +77,16 @@ async def _erased_ids(conn: db.Connection, device_id: UUID, event_ids: list[str]
     return {by_key[key] for (key,) in await rows.fetchall()}
 
 
+async def _captured_before_erase(conn: db.Connection, events: list[Event]) -> set[Event]:
+    """Erasing everything also deletes the devices and the hashes of erased IDs. The time of
+    the erase is all we have left to recognise old words sent by a new device."""
+    row = await (await conn.execute("SELECT erased_until FROM owner_state")).fetchone()
+    erased_until = row[0] if row else None
+    if erased_until is None:
+        return set()
+    return {event for event in events if event.captured_at <= erased_until}
+
+
 async def _captured_while_off(
     conn: db.Connection, device_id: UUID, events: list[Event]
 ) -> set[Event]:
@@ -188,10 +198,11 @@ async def store_batch(
         )
         unseen = [event for event in events if event.event_id not in fingerprints]
         erased = await _erased_ids(conn, signed.device_id, [event.event_id for event in unseen])
+        before_erase = await _captured_before_erase(conn, unseen)
         while_off = await _captured_while_off(conn, signed.device_id, unseen)
         new: dict[str, Event] = {}
         for event in unseen:
-            if event.event_id not in erased and event not in while_off:
+            if event.event_id not in erased and event not in before_erase | while_off:
                 new.setdefault(event.event_id, event)  # The first version wins.
         stored = await _insert_events(conn, signed, list(new.values()))
         # Includes what another upload stored while we waited for it.
@@ -206,6 +217,8 @@ async def store_batch(
                 results.append(Result("stored"))
             elif item.event_id in erased:
                 results.append(Result("erased"))
+            elif item in before_erase:
+                results.append(rejected("CAPTURED_BEFORE_ERASE"))
             elif item in while_off:
                 results.append(rejected("CAPTURED_WHILE_OFF"))
             elif item.fingerprint == fingerprints[item.event_id]:

@@ -402,7 +402,7 @@ A small set on purpose: one test for each loophole or decision in README.md, plu
 **`test_loopholes.py`**: one test for each loophole in LOOPHOLES.md
 
 - [x] `test_rls_blocks_unfiltered_query`: a query with no user filter returns nothing from others, for every owner table and the audit
-- [ ] `test_old_buffer_after_erase`: a newly registered device cannot upload pre-erase events
+- [x] `test_old_buffer_after_erase`: a newly registered device cannot upload pre-erase events
 - [x] `test_hostile_input`: every row of the input table in section 14
 - [ ] `test_log_canary`: a unique word, token and secret appear in no error reply, app log or PostgreSQL log
 - [ ] `test_audit_tamper`: edit, middle delete and tail delete are all reported
