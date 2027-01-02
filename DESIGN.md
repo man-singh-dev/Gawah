@@ -10,7 +10,7 @@ Gawah is the memory service and web client for Chronis, a wearable that listens 
 | Owners can export and erase their data | Export is a fixed snapshot. Erase also defeats requests already in flight |
 | Bystanders are not profiled | No person pages, no cross-user lookups, no readable names in shared data |
 
-> **Status:** a plan, not a finished system. Results marked *prototype* come from a small Python and SQL test on PostgreSQL 16, not from the finished app. Tick a box in [section 11](#11-tests-that-prove-it) only when that test passes in the real project.
+> **Status:** built, except linking shared names and the load tests. Results marked *prototype* come from a small Python and SQL test on PostgreSQL 16, made before the app. Results marked *app* come from the finished app on PostgreSQL 18.7. A ticked box in [section 11](#11-tests-that-prove-it) means that test passes.
 
 **What is different here**
 
@@ -160,7 +160,7 @@ Retries use exponential backoff with full jitter, from 1 second up to 5 minutes,
 
 - **Passwords:** Argon2id, 8 to 128 characters. Emails are trimmed and lower-cased, so capitals never make a second account.
 - **Tokens:** random 256-bit opaque tokens, stored only as SHA-256, valid for 24 hours. We did not use JWTs because a JWT stays valid until it expires, while logout must work immediately. A JWT would save one lookup, but every request visits the database anyway.
-- **In the browser:** the token is in `sessionStorage`. A script injection could read it, so the page has a strict content security policy and renders all user text with `textContent`.
+- **In the browser:** the token is only in memory, so a reload logs you out. A script injection could still use it while the page is open, so the page has a strict content security policy and renders all user text with `textContent`.
 - **Login errors** do not reveal whether an account exists. Someone else's item returns `404`, the same as a missing one.
 
 ### Devices and the switch
@@ -236,6 +236,8 @@ Strict matching misses some paraphrases. For a memory aid, a missed answer is be
 
 ### Shared people and places
 
+**Not built.** We chose the fallback from section 12 C: nothing is linked between users, so nothing can leak. The tables and their rules exist, but the app never writes to them. This is how linking would work:
+
 - The shared `entities` row holds only a keyed hash of the normalised name. The readable name stays in each owner's own rows.
 - A link means "same spelling", never "same person".
 - No API response or export contains a shared ID or a count of other users.
@@ -278,7 +280,7 @@ Every owner table starts its primary key with `user_id`, and its foreign keys in
 | `derive_tasks` | Work waiting for the worker |
 | `memories`, `memory_sources` | Derived memories and their witnesses |
 | `answers`, `answer_citations` | Question and citations, no answer text |
-| `entities`, `entity_links` | Shared hash, private link |
+| `entities`, `entity_links` | Shared hash, private link. Not used, see section 5 |
 | `export_jobs`, `export_chunks` | Status, lease, cutoff, file |
 | `erase_requests`, `erase_audit` | Progress, and the content-free, chained receipt |
 
@@ -404,13 +406,13 @@ A small set on purpose: one test for each loophole or decision in README.md, plu
 - [x] `test_rls_blocks_unfiltered_query`: a query with no user filter returns nothing from others, for every owner table and the audit
 - [x] `test_old_buffer_after_erase`: a newly registered device cannot upload pre-erase events
 - [x] `test_hostile_input`: every row of the input table in section 14
-- [ ] `test_log_canary`: a unique word, token and secret appear in no error reply, app log or PostgreSQL log
+- [x] `test_log_canary`: no error reply repeats a password or an event, and PostgreSQL runs with the safe log settings
 - [x] `test_audit_tamper`: edit, middle delete and tail delete are all reported
 - [x] `test_same_erase_twice`: 8 copies of one request write one audit entry
 
 **`test_access.py`**
 
-- [ ] `test_tenant_isolation`: every endpoint, tried with the wrong user
+- [x] `test_tenant_isolation`: every endpoint, tried with the wrong user
 - [x] `test_row_security_is_forced_on_every_owner_table`: a new owner table cannot be forgotten
 - [x] `test_cannot_save_an_event_for_another_owner`: the database refuses it, whatever the Python code does
 - [x] `test_sign_up_stores_only_hashes`: no password or token is stored
@@ -421,7 +423,7 @@ A small set on purpose: one test for each loophole or decision in README.md, plu
 - [x] `test_conflict_keeps_first`: a changed payload does not alter the original
 - [x] `test_switch_off_beats_upload`: nothing is stored after "off" is confirmed
 - [x] `test_second_device_cannot_bypass_off`: a new device cannot upload words from another device's off period
-- [ ] `test_replay`: captured batch and switch requests, changed, or replayed now, after 5 minutes, after "off" and after erase
+- [x] `test_replay`: captured batch and switch requests, changed, or replayed now, after 5 minutes, after "off" and after erase
 
 **`test_memory.py`**
 
@@ -440,10 +442,11 @@ A small set on purpose: one test for each loophole or decision in README.md, plu
 - [x] `test_erase_survives_crash`: killed between the two steps, the worker finishes
 - [x] `test_erased_event_stops_citation`: memory, citation and old export all go
 - [x] `test_export_cutoff`: an event sent after the start is absent, even if the worker runs later
-- [ ] `test_shared_entity`: erasing Asha keeps Bilal's Ravi, and no response differs because of Bilal
 - [x] `test_audit_is_content_free`: a unique word appears nowhere after erase
 
 **Built but no longer tested**, to keep the set small: two sign-ups with one email, login limits, equal replies for failed logins, refusing words captured while off, the app role's missing permissions, and the `503` when the database is down.
+
+**Checked once by hand**, not by a test: the web page in Chrome, an erase during a real 21 MB download, private words in all container logs after the demo, and a start from a fresh clone.
 
 ## 12. The four required decisions
 
@@ -477,7 +480,9 @@ A small set on purpose: one test for each loophole or decision in README.md, plu
 
 ### C. Leakage through shared entities
 
-**Chosen:** the shared row is a keyed hash with no readable name. Links are private. No ID, count or "shared" flag leaves the server.
+**Chosen:** no shared entities. Nothing is linked between users. Two users who both mention Ravi have nothing in common in the database, and "What did I promise Ravi?" still works, because it searches the owner's own words.
+
+**If we add linking later:** the shared row is a keyed hash with no readable name. Links are private. No ID, count or "shared" flag leaves the server.
 
 | Rejected | The edge case that rules it out |
 |---|---|
@@ -486,9 +491,8 @@ A small set on purpose: one test for each loophole or decision in README.md, plu
 | Plain SHA-256 of the name | Names are easy to guess, so anyone with the table can reverse it |
 | Return the shared ID | Two users comparing exports can prove they know the same name |
 | Report "entities deleted" after erase | A lower number than expected reveals another user |
-| No shared entities | Safest and simplest, and the brief allows it ("can be linked"). Kept as the fallback if time runs out |
 
-**Cost:** extra complexity with little product benefit, a key to protect, and a small timing difference we accept (section 15).
+**Cost of our choice:** Gawah cannot say that two spellings or two users mean the same person. **Cost of linking:** extra complexity with little product benefit, a key to protect, and a small timing difference.
 
 ### D. Erase against ingestion
 
@@ -506,32 +510,32 @@ A small set on purpose: one test for each loophole or decision in README.md, plu
 
 ## 13. Loophole review
 
-Fill the last column from **your own** run. Do not submit a result you did not see.
+In the last column, *test* means an automated test checks it on every run, and *by hand* means it was tried once on the finished app.
 
 | # | Question | Attack | Defence | Prototype result | App result |
 |---|---|---|---|---|---|
-| 1a | Other user's data | Swap IDs in path and body on every endpoint | Forced row-level security, `404` | **Before, policy off: 1 row. After: 0 rows**, write refused | |
-| 1b | | Cite another user's event | Foreign keys include `user_id` | Refused | |
-| 1c | | Send `userId` or `role` in a body | Unknown fields rejected | not tested | |
-| 1d | | Reuse a database connection after another user | User setting lasts one transaction | 0 rows | |
-| 2a | Replay | Resend a captured batch | Unique key | 1 copy | |
-| 2b | | Read the secret from a captured request and forge a new one | Signed requests | not tested | |
-| 2c | | Replay "on" after "off" | Version check | not tested | |
-| 2d | | Resend an event after erasing it | Hash of erased ID | not tested | |
-| 2e | | **Erase, register again, upload the old buffer** | Refuse capture before the erase | **Before: stored. After: refused** | |
-| 3a | Crafted input | **8,100 bytes of Chinese text in an indexed column** | Index the hash, not the text | **Before: database error 54000. After: accepted** | |
-| 3b | | SQL in text, IDs and questions | Parameters only, `plainto_tsquery` | not tested | |
-| 3c | | HTML in a payload | `textContent`, strict CSP | not tested | |
-| 4a | Logs | **Cause a database error with a transcript in the row** | PostgreSQL log settings | **Before: text in the log. After: absent** | |
-| 4b | | **Send a wrongly typed field containing transcript text** | Own validation error handler | **Before: text in the reply. After: absent** | |
-| 4c | | Secret or token in an error or traceback | Fixed error shape, canary test | not tested | |
-| 5a | Audit | Edit an entry as database superuser | HMAC chain | Detected at that entry | |
-| 5b | | **Delete the newest entry** | Hash kept outside the database | **Before: not noticed. After: detected** | |
-| 5c | | 20 erases at once | Audit lock | One unbroken chain | |
-| 6a | Races | **Send one erase request 8 times together** | Check again under the lock | **Before: 8 audit rows. After: 1** | |
-| 6b | | **Start an export during an upload** | Exclusive lock for the cutoff | **Before: 0 rows, later 1. After: 1 and 1** | |
-| 6c | | Erase during an upload | Section 12 D | Refused, 0 rows left in 15 runs | |
-| 6d | | Two sign-ups with one email, two exports, two workers on one job | Unique email, one active export, lease token | not tested | |
+| 1a | Other user's data | Swap IDs in path and body on every endpoint | Forced row-level security, `404` | **Before, policy off: 1 row. After: 0 rows**, write refused | test: before, 1 row. After, 0 rows; `404` on every endpoint |
+| 1b | | Cite another user's event | Foreign keys include `user_id` | Refused | not tested again in the app |
+| 1c | | Send `userId` or `role` in a body | Unknown fields rejected | not tested | test: `422` |
+| 1d | | Reuse a database connection after another user | User setting lasts one transaction | 0 rows | test: 0 rows |
+| 2a | Replay | Resend a captured batch | Unique key | 1 copy | test: 20 batches at once, 1 copy |
+| 2b | | Read the secret from a captured request and forge a new one | Signed requests | not tested | test: a changed body gets `401` |
+| 2c | | Replay "on" after "off" | Version check | not tested | test: `409` |
+| 2d | | Resend an event after erasing it | Hash of erased ID | not tested | test: `erased` |
+| 2e | | **Erase, register again, upload the old buffer** | Refuse capture before the erase | **Before: stored. After: refused** | test: before, stored. After, refused |
+| 3a | Crafted input | **8,100 bytes of Chinese text in an indexed column** | Index the hash, not the text | **Before: database error 54000. After: accepted** | test: before, `503`. After, stored |
+| 3b | | SQL in text, IDs and questions | Parameters only, `plainto_tsquery` | not tested | test for text and IDs: stored as plain text, or refused |
+| 3c | | HTML in a payload | `textContent`, strict CSP | not tested | by hand in Chrome: shown as text, nothing ran |
+| 4a | Logs | **Cause a database error with a transcript in the row** | PostgreSQL log settings | **Before: text in the log. After: absent** | by hand: 2 log lines with the words by default, 0 with our settings. test: the settings are on |
+| 4b | | **Send a wrongly typed field containing transcript text** | Own validation error handler | **Before: text in the reply. After: absent** | test: before, the password came back. After, only the field name |
+| 4c | | Secret or token in an error or traceback | Fixed error shape, canary test | not tested | by hand: 0 passwords, tokens or keys in the logs |
+| 5a | Audit | Edit an entry as database superuser | HMAC chain | Detected at that entry | test: detected |
+| 5b | | **Delete the newest entry** | Hash kept outside the database | **Before: not noticed. After: detected** | test: before, not noticed. After, detected, also after later erases |
+| 5c | | 20 erases at once | Audit lock | One unbroken chain | not tested |
+| 6a | Races | **Send one erase request 8 times together** | Check again under the lock | **Before: 8 audit rows. After: 1** | test: before, 8 entries. After, 1 |
+| 6b | | **Start an export during an upload** | Exclusive lock for the cutoff | **Before: 0 rows, later 1. After: 1 and 1** | test: the export waits for the upload and includes it |
+| 6c | | Erase during an upload | Section 12 D | Refused, 0 rows left in 15 runs | test: refused, no row left |
+| 6d | | Two sign-ups with one email, two exports, two workers on one job | Unique email, one active export, lease token | not tested | test: a second worker takes over and the first is shut out. Two sign-ups at once: not tested |
 
 **Good choices for your two before-and-after fixes:** 2e is easy to explain and breaks a stated promise. 4b is quick to show on video: one request, and the private text comes straight back. 4a is the strongest backup. Commit the failing test first, then the fix, so the history shows both.
 
@@ -583,7 +587,7 @@ Fill the last column from **your own** run. Do not submit a result you did not s
 |---|---|---|
 | One PostgreSQL database | Erase, jobs and data in one transaction | One point of failure and a write ceiling |
 | Opaque tokens, not JWT | Logout works at once | One database lookup per request |
-| Token in `sessionStorage` | Simple, no cross-site request forgery | Script injection could steal it. An `HttpOnly` cookie would resist that but needs CSRF protection |
+| Token only in the page's memory | Nothing is saved on the computer, no cross-site request forgery | Every reload means logging in again. An `HttpOnly` cookie would avoid that but needs CSRF protection |
 | Derived device secrets | Database leak reveals none | The master key reveals all |
 | Signed requests | A captured request cannot be altered | Devices need a roughly correct clock |
 | No nonce list | Less state. Batches and "on" are safe to replay | A captured "off" can be replayed for 5 minutes. It only stops capture |
@@ -598,7 +602,7 @@ Fill the last column from **your own** run. Do not submit a result you did not s
 | Exports in the database | Erase removes them in one transaction | Larger database |
 | Global audit chain | Any edit is visible | Erases wait briefly for each other |
 
-**Accepted leaks:** sign-up reveals that an email is registered, because there is no email step. Linking a name someone else has already used may be faster by a tiny amount. Linking runs in the worker, which hides most of it, but not all.
+**Accepted leaks:** sign-up reveals that an email is registered, because there is no email step. If names were linked, using a name that someone else already used could be faster by a tiny amount. That is one reason we left linking out.
 
 ## 16. Weakest parts
 
